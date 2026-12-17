@@ -1,0 +1,616 @@
+"""Offline unit & integration tests for KohraConnect integration/ modules."""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import logging
+import urllib.error
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+
+from integration import api_handler, evaluator_handler
+from integration.config import IntegrationConfig, load_config
+from integration.engine_adapter import evaluate_trip
+from integration.logging_utils import StructuredLogger, redact_destination, sanitize_for_log
+from integration.notifier import AlertNotifier
+from integration.repository import InMemoryDynamoDBClient, TripRepository
+from integration.telemetry import (
+    WeatherReading,
+    build_scenario_event,
+    fetch_open_meteo_visibility,
+)
+from integration.validation import (
+    ValidationError,
+    validate_telemetry_event,
+    validate_trip_request,
+    validate_trip_response,
+)
+
+
+def _test_config() -> IntegrationConfig:
+    return IntegrationConfig(
+        aws_region="ap-south-1",
+        dynamodb_table_name="KohraConnectTableTest",
+        event_bus_name="KohraConnectBusTest",
+        sns_topic_arn="test-sns-topic-placeholder",
+        allowed_cors_origin="https://dashboard.kohraconnect.example",
+    )
+
+
+def _sample_trip_payload(
+    *,
+    channel_type: str = "email",
+    destination: str = "aarav.sharma@example.com",
+) -> dict[str, Any]:
+    return {
+        "traveler_name": "Aarav Sharma",
+        "alert_channel": {"type": channel_type, "destination": destination},
+        "alert_threshold": 0.6,
+        "transfer_profile": "luggage_elderly",
+        "leg1": {
+            "train_no": "12302",
+            "origin": "NDLS",
+            "destination": "CNB",
+            "scheduled_arrival_ist": "2026-12-18T21:30:00+05:30",
+        },
+        "leg2": {
+            "train_no": "12560",
+            "origin": "CNB",
+            "destination": "BSB",
+            "scheduled_departure_ist": "2026-12-18T22:15:00+05:30",
+        },
+    }
+
+
+class _FakeSNSClient:
+    def __init__(self) -> None:
+        self.published: list[dict[str, Any]] = []
+
+    def publish(self, **kwargs: Any) -> dict[str, str]:
+        idx = len(self.published) + 1
+        self.published.append(kwargs)
+        return {"MessageId": f"sns-msg-{idx:04d}"}
+
+
+class _FakeEventBridgeClient:
+    def __init__(self) -> None:
+        self.entries: list[dict[str, Any]] = []
+
+    def put_events(self, *, Entries: list[dict[str, Any]]) -> dict[str, Any]:
+        self.entries.extend(Entries)
+        return {"FailedEntryCount": 0, "Entries": [{"EventId": f"eb-{len(self.entries)}"}]}
+
+
+def _capture_logger() -> tuple[StructuredLogger, io.StringIO]:
+    stream = io.StringIO()
+    raw_logger = logging.getLogger(f"test.kohraconnect.{id(stream)}")
+    raw_logger.handlers.clear()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    raw_logger.addHandler(handler)
+    raw_logger.setLevel(logging.INFO)
+    raw_logger.propagate = False
+    return StructuredLogger(logger=raw_logger), stream
+
+
+# ---------------------------------------------------------------------------
+# 1. Config & Validation Tests
+# ---------------------------------------------------------------------------
+
+
+def test_load_config_from_env() -> None:
+    cfg = load_config(
+        {
+            "AWS_REGION": "ap-south-1",
+            "DYNAMODB_TABLE_NAME": "CustomTable",
+            "EVENT_BUS_NAME": "CustomBus",
+            "SNS_TOPIC_ARN": "test-sns-topic-env",
+            "ALLOWED_CORS_ORIGIN": "https://app.example.com",
+        }
+    )
+    assert cfg.aws_region == "ap-south-1"
+    assert cfg.dynamodb_table_name == "CustomTable"
+    assert cfg.event_bus_name == "CustomBus"
+    assert cfg.sns_topic_arn == "test-sns-topic-env"
+    assert cfg.allowed_cors_origin == "https://app.example.com"
+
+
+def test_validation_rejects_bad_payloads_and_returns_400() -> None:
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    logger, _ = _capture_logger()
+
+    # Malformed JSON
+    resp_bad_json = api_handler.lambda_handler(
+        {"httpMethod": "POST", "path": "/trips", "body": "{not-json"},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert resp_bad_json["statusCode"] == 400
+    assert "Traceback" not in resp_bad_json["body"]
+
+    # Extra property
+    extra = _sample_trip_payload()
+    extra["unexpected_field"] = "hack"
+    resp_extra = api_handler.lambda_handler(
+        {"httpMethod": "POST", "path": "/trips", "body": json.dumps(extra)},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert resp_extra["statusCode"] == 400
+
+    # Invalid train number
+    bad_train = _sample_trip_payload()
+    bad_train["leg1"]["train_no"] = "123"
+    with pytest.raises(ValidationError):
+        validate_trip_request(bad_train)
+
+    # Mismatched transfer station
+    mismatch = _sample_trip_payload()
+    mismatch["leg2"]["origin"] = "LKO"
+    with pytest.raises(ValidationError):
+        validate_trip_request(mismatch)
+
+    # leg2 departing before leg1 arrives
+    bad_order = _sample_trip_payload()
+    bad_order["leg2"]["scheduled_departure_ist"] = "2026-12-18T21:15:00+05:30"
+    with pytest.raises(ValidationError):
+        validate_trip_request(bad_order)
+
+    # Malformed / non-IST timestamp
+    bad_tz = _sample_trip_payload()
+    bad_tz["leg1"]["scheduled_arrival_ist"] = "2026-12-18T21:30:00Z"
+    with pytest.raises(ValidationError):
+        validate_trip_request(bad_tz)
+
+    # Oversized body
+    oversized = "x" * (cfg.max_body_bytes + 100)
+    resp_big = api_handler.lambda_handler(
+        {"httpMethod": "POST", "path": "/trips", "body": oversized},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert resp_big["statusCode"] == 400
+
+
+# ---------------------------------------------------------------------------
+# 2. PII Redaction & Structured Log Trace Correlation
+# ---------------------------------------------------------------------------
+
+
+def test_pii_redaction_and_trace_correlation() -> None:
+    secret_email = "traveler.secret@example.com"
+    secret_webhook = "https://hooks.slack.com/services/T12345/B67890?token=supersecret999"
+
+    assert redact_destination("email", secret_email) == "t***@example.com"
+    assert redact_destination("webhook", secret_webhook) == "https://hooks.slack.com"
+
+    sanitized = sanitize_for_log(
+        {
+            "alert_channel": {"type": "webhook", "destination": secret_webhook},
+            "note": f"Notify {secret_email} or {secret_webhook}",
+            "token": "abc-123",
+        }
+    )
+    dumped = json.dumps(sanitized)
+    assert secret_email not in dumped
+    assert "supersecret999" not in dumped
+    assert "/services/T12345" not in dumped
+    assert "abc-123" not in dumped
+
+    # End-to-end log capture with email destination
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    eb = _FakeEventBridgeClient()
+    sns = _FakeSNSClient()
+    logger, stream = _capture_logger()
+
+    create_resp = api_handler.lambda_handler(
+        {
+            "requestContext": {"http": {"method": "POST"}},
+            "rawPath": "/trips",
+            "body": json.dumps(_sample_trip_payload(destination=secret_email)),
+        },
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert create_resp["statusCode"] == 201
+    created_body = json.loads(create_resp["body"])
+    trip_id = created_body["trip_id"]
+
+    sim_resp = api_handler.lambda_handler(
+        {
+            "requestContext": {"http": {"method": "POST"}},
+            "rawPath": f"/trips/{trip_id}/simulate",
+            "body": json.dumps({"scenario": "dense_fog_crisis"}),
+        },
+        config=cfg,
+        repository=repo,
+        eventbridge_client=eb,
+        logger=logger,
+    )
+    assert sim_resp["statusCode"] == 202
+    sim_body = json.loads(sim_resp["body"])
+    sim_trace_id = sim_body["trace_id"]
+    assert sim_body["event"]["Detail"]["trace_id"] == sim_trace_id
+
+    eval_out = evaluator_handler.lambda_handler(
+        sim_body["event"],
+        config=cfg,
+        repository=repo,
+        sns_client=sns,
+        logger=logger,
+    )
+    assert eval_out["trace_id"] == sim_trace_id
+
+    raw_logs = stream.getvalue()
+    assert secret_email not in raw_logs
+    assert "t***@example.com" in raw_logs
+
+    parsed_logs = [json.loads(line) for line in raw_logs.strip().splitlines()]
+    assert any(entry["trace_id"] == sim_trace_id and entry.get("trip_id") == trip_id for entry in parsed_logs)
+    assert all(entry["timestamp_ist"].endswith("+05:30") for entry in parsed_logs)
+
+    # DynamoDB audit rows carry trace_id
+    ddb_client = repo._get_client()
+    query_res = ddb_client.query(
+        TableName=cfg.dynamodb_table_name,
+        KeyConditionExpression="PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues={
+            ":pk": {"S": f"TRIP#{trip_id}"},
+            ":sk": {"S": "EVENT#"},
+        },
+    )
+    assert any(item["trace_id"]["S"] == sim_trace_id for item in query_res["Items"])
+
+
+# ---------------------------------------------------------------------------
+# 3. Open-Meteo Failure / Timeout / Stale Freshness Invariants
+# ---------------------------------------------------------------------------
+
+
+def test_open_meteo_failure_and_stale_never_default_to_zero_delay() -> None:
+    def failing_opener(url: str, timeout: float = 3.0) -> Any:
+        raise urllib.error.URLError("timed out")
+
+    reading = fetch_open_meteo_visibility(26.45, 80.35, opener=failing_opener)
+    assert reading.status == "UPSTREAM_UNAVAILABLE"
+    assert reading.visibility_m is None
+    assert reading.warning is not None
+
+    # Stale reading (> 900 sec)
+    old_time = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+
+    class _FakeHttpResp:
+        status = 200
+
+        def __enter__(self) -> "_FakeHttpResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"current": {"visibility": 400, "time": old_time}}).encode("utf-8")
+
+    stale_reading = fetch_open_meteo_visibility(
+        26.45, 80.35, opener=lambda url, timeout=3.0: _FakeHttpResp()
+    )
+    assert stale_reading.status == "DEGRADED_STALE"
+    assert stale_reading.visibility_m == 400
+    assert stale_reading.reading_age_sec is not None and stale_reading.reading_age_sec > 900
+
+    # Building clear_morning with failed live weather must degrade & widen delay/uncertainty
+    ev = build_scenario_event(
+        trip_id="trip_demo01",
+        trace_id="sim_weatherfail",
+        scenario="clear_morning",
+        use_live_weather=True,
+        weather_fetcher=lambda lat, lon: WeatherReading(
+            visibility_m=None,
+            reading_age_sec=None,
+            status="UPSTREAM_UNAVAILABLE",
+            warning="Open-Meteo timeout",
+        ),
+    )
+    assert ev["Detail"]["upstream_status"] == "UPSTREAM_UNAVAILABLE"
+    assert ev["Detail"]["fog_visibility_m"] is None
+    assert ev["Detail"]["leg1_delay_min"] > 0
+
+    evaluated = evaluate_trip(
+        _sample_trip_payload(), ev["Detail"], "2026-12-18T19:30:00+05:30"
+    )
+    assert evaluated["telemetry_health"]["status"] == "UPSTREAM_UNAVAILABLE"
+    assert evaluated["risk"]["predicted_leg1_delay_min"] > 0
+    assert evaluated["risk"]["confidence_margin"] >= 0.15
+    assert len(evaluated["telemetry_health"]["warnings"]) >= 1
+
+
+# ---------------------------------------------------------------------------
+# 4. All 4 Simulator Scenarios Produce Valid Events & Responses
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_status", "expected_band"),
+    [
+        ("clear_morning", "HEALTHY", "GREEN"),
+        ("patchy_telemetry", "DEGRADED_STALE", "AMBER"),
+        ("dense_fog_crisis", "DEGRADED_STALE", "RED"),
+        ("replay_duplicate", "DEGRADED_STALE", "RED"),
+    ],
+)
+def test_all_four_simulator_scenarios_valid(
+    scenario: str, expected_status: str, expected_band: str
+) -> None:
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    sns = _FakeSNSClient()
+    logger, _ = _capture_logger()
+
+    trip_resp = json.loads(
+        api_handler.lambda_handler(
+            {
+                "httpMethod": "POST",
+                "path": "/trips",
+                "body": json.dumps(_sample_trip_payload()),
+            },
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )["body"]
+    )
+    trip_id = trip_resp["trip_id"]
+
+    sim_event = build_scenario_event(
+        trip_id=trip_id,
+        trace_id=f"sim_{scenario}",
+        scenario=scenario,
+    )
+    validate_telemetry_event(sim_event)
+    assert sim_event["Detail"]["upstream_status"] == expected_status
+
+    result = evaluator_handler.lambda_handler(
+        sim_event,
+        config=cfg,
+        repository=repo,
+        sns_client=sns,
+        logger=logger,
+    )
+    validate_trip_response(result)
+    assert result["risk"]["band"] == expected_band
+
+
+# ---------------------------------------------------------------------------
+# 5. Exact Idempotency & Hysteresis Reset Proofs
+# ---------------------------------------------------------------------------
+
+
+def test_idempotent_alert_lock_and_duplicate_suppression() -> None:
+    cfg = _test_config()
+    ddb = InMemoryDynamoDBClient()
+    repo = TripRepository(config=cfg, client=ddb)
+    sns = _FakeSNSClient()
+    logger, _ = _capture_logger()
+
+    created = json.loads(
+        api_handler.lambda_handler(
+            {
+                "httpMethod": "POST",
+                "path": "/trips",
+                "body": json.dumps(_sample_trip_payload()),
+            },
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )["body"]
+    )
+    trip_id = created["trip_id"]
+
+    # First RED transition -> acquires lock, calls SNS once
+    red_event_1 = build_scenario_event(
+        trip_id=trip_id, trace_id="sim_red_01", scenario="dense_fog_crisis"
+    )
+    out_1 = evaluator_handler.lambda_handler(
+        red_event_1, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert out_1["risk"]["band"] == "RED"
+    assert out_1["alert_state"]["alert_sent"] is True
+    assert out_1["alert_state"]["last_alerted_band"] == "RED"
+    assert out_1["alert_state"]["alert_epoch"] == 1
+    assert out_1["alert_state"]["sns_message_id"] == "sns-msg-0001"
+    assert out_1["alert_state"]["duplicate_suppressed_count"] == 0
+    assert len(sns.published) == 1
+    assert len(out_1["backup_routes"]) >= 1
+
+    # Replayed duplicate -> ConditionalCheckFailedException, SNS NOT called again
+    red_event_2 = build_scenario_event(
+        trip_id=trip_id,
+        trace_id="sim_red_dup02",
+        scenario="replay_duplicate",
+        prior_detail=red_event_1["Detail"],
+    )
+    out_2 = evaluator_handler.lambda_handler(
+        red_event_2, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert out_2["risk"]["band"] == "RED"
+    assert out_2["alert_state"]["alert_epoch"] == 1
+    assert out_2["alert_state"]["duplicate_suppressed_count"] == 1
+    assert out_2["audit_timeline"][-1]["event"] == "DUPLICATE_SUPPRESSED"
+    assert len(sns.published) == 1
+
+    # GET /trips/{trip_id} returns updated state with duplicate_suppressed_count == 1
+    fetched = api_handler.lambda_handler(
+        {"httpMethod": "GET", "path": f"/trips/{trip_id}"},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert fetched["statusCode"] == 200
+    fetched_body = json.loads(fetched["body"])
+    validate_trip_response(fetched_body)
+    assert fetched_body["alert_state"]["duplicate_suppressed_count"] == 1
+
+
+def test_hysteresis_reset_rule() -> None:
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    sns = _FakeSNSClient()
+    logger, _ = _capture_logger()
+
+    created = json.loads(
+        api_handler.lambda_handler(
+            {
+                "httpMethod": "POST",
+                "path": "/trips",
+                "body": json.dumps(_sample_trip_payload()),
+            },
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )["body"]
+    )
+    trip_id = created["trip_id"]
+
+    # 1. Initial RED -> SNS called (epoch 1)
+    red_1 = build_scenario_event(
+        trip_id=trip_id, trace_id="sim_hyst_red1", scenario="dense_fog_crisis"
+    )
+    evaluator_handler.lambda_handler(
+        red_1, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert len(sns.published) == 1
+
+    # 2. Recovery to AMBER (prob 0.64 < 0.60 + 0.10 = 0.70) -> latch MUST stay armed ("RED")
+    amber = build_scenario_event(
+        trip_id=trip_id, trace_id="sim_hyst_amber", scenario="patchy_telemetry"
+    )
+    out_amber = evaluator_handler.lambda_handler(
+        amber, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert out_amber["risk"]["band"] == "AMBER"
+    assert out_amber["risk"]["survival_probability"] < 0.70
+    assert out_amber["alert_state"]["last_alerted_band"] == "RED"
+
+    # Drop back to RED while latch stayed armed -> suppressed!
+    red_2 = build_scenario_event(
+        trip_id=trip_id, trace_id="sim_hyst_red2", scenario="dense_fog_crisis"
+    )
+    out_red2 = evaluator_handler.lambda_handler(
+        red_2, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert out_red2["alert_state"]["duplicate_suppressed_count"] == 1
+    assert len(sns.published) == 1
+
+    # 3. Full recovery to GREEN (prob >= 0.70) -> resets latch to "NONE"
+    green = build_scenario_event(
+        trip_id=trip_id, trace_id="sim_hyst_green", scenario="clear_morning"
+    )
+    out_green = evaluator_handler.lambda_handler(
+        green, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert out_green["risk"]["band"] == "GREEN"
+    assert out_green["risk"]["survival_probability"] >= 0.70
+    assert out_green["alert_state"]["last_alerted_band"] == "NONE"
+
+    # 4. Subsequent RED transition -> acquires lock again (epoch 2) and fires SNS!
+    red_3 = build_scenario_event(
+        trip_id=trip_id, trace_id="sim_hyst_red3", scenario="dense_fog_crisis"
+    )
+    out_red3 = evaluator_handler.lambda_handler(
+        red_3, config=cfg, repository=repo, sns_client=sns, logger=logger
+    )
+    assert out_red3["alert_state"]["alert_epoch"] == 2
+    assert out_red3["alert_state"]["alert_sent"] is True
+    assert len(sns.published) == 2
+
+
+# ---------------------------------------------------------------------------
+# 6. DLQ Failure Semantics & CORS / Security Headers
+# ---------------------------------------------------------------------------
+
+
+def test_invalid_eventbridge_payload_raises_for_dlq() -> None:
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    sns = _FakeSNSClient()
+    logger, _ = _capture_logger()
+
+    bad_event = {
+        "source": "kohraconnect.simulator",
+        "detail-type": "TelemetryUpdated",
+        "detail": {
+            "trip_id": "trip_abc123",
+            "trace_id": "sim_bad",
+            "fog_visibility_m": -50,  # invalid negative visibility
+            "leg1_delay_min": 20,
+            "train_ping_age_sec": 60,
+            "upstream_status": "HEALTHY",
+            "replay_duplicate": False,
+        },
+    }
+    with pytest.raises(ValidationError):
+        evaluator_handler.lambda_handler(
+            bad_event, config=cfg, repository=repo, sns_client=sns, logger=logger
+        )
+
+
+def test_cors_and_security_headers() -> None:
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    logger, _ = _capture_logger()
+
+    opt_resp = api_handler.lambda_handler(
+        {"requestContext": {"http": {"method": "OPTIONS"}}, "rawPath": "/trips"},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert opt_resp["statusCode"] == 204
+    headers = opt_resp["headers"]
+    assert headers["Access-Control-Allow-Origin"] == cfg.allowed_cors_origin
+    assert headers["Access-Control-Allow-Origin"] != "*"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Cache-Control"] == "no-store"
+
+    # Also check EventBridge envelope normalization works for valid lowercase events
+    created = json.loads(
+        api_handler.lambda_handler(
+            {
+                "httpMethod": "POST",
+                "path": "/trips",
+                "body": json.dumps(_sample_trip_payload()),
+            },
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )["body"]
+    )
+    trip_id = created["trip_id"]
+    eb_envelope = {
+        "version": "0",
+        "id": "eb-evt-1",
+        "source": "kohraconnect.simulator",
+        "detail-type": "TelemetryUpdated",
+        "detail": {
+            "trip_id": trip_id,
+            "trace_id": "sim_eb_norm",
+            "fog_visibility_m": 900,
+            "leg1_delay_min": 5,
+            "train_ping_age_sec": 95,
+            "upstream_status": "HEALTHY",
+            "replay_duplicate": False,
+        },
+    }
+    out = evaluator_handler.lambda_handler(
+        eb_envelope, config=cfg, repository=repo, sns_client=_FakeSNSClient(), logger=logger
+    )
+    validate_trip_response(out)
