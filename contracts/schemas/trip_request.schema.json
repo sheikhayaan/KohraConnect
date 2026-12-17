@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TripRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "traveler_name",
+    "alert_channel",
+    "alert_threshold",
+    "transfer_profile",
+    "leg1",
+    "leg2"
+  ],
+  "properties": {
+    "traveler_name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "alert_channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "destination"],
+      "properties": {
+        "type": { "type": "string", "enum": ["email", "webhook"] },
+        "destination": { "type": "string", "minLength": 5, "maxLength": 200 }
+      }
+    },
+    "alert_threshold": { "type": "number", "minimum": 0.3, "maximum": 0.9 },
+    "transfer_profile": {
+      "type": "string",
+      "enum": ["solo_light", "luggage_elderly", "terminal_change"]
+    },
+    "leg1": { "$ref": "#/$defs/legArrival" },
+    "leg2": { "$ref": "#/$defs/legDeparture" }
+  },
+  "$defs": {
+    "legArrival": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["train_no", "origin", "destination", "scheduled_arrival_ist"],
+      "properties": {
+        "train_no": { "type": "string", "pattern": "^[0-9]{5}$" },
+        "origin": { "type": "string", "pattern": "^[A-Z]{2,5}$" },
+        "destination": { "type": "string", "pattern": "^[A-Z]{2,5}$" },
+        "scheduled_arrival_ist": { "type": "string", "minLength": 20 }
+      }
+    },
+    "legDeparture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["train_no", "origin", "destination", "scheduled_departure_ist"],
+      "properties": {
+        "train_no": { "type": "string", "pattern": "^[0-9]{5}$" },
+        "origin": { "type": "string", "pattern": "^[A-Z]{2,5}$" },
+        "destination": { "type": "string", "pattern": "^[A-Z]{2,5}$" },
+        "scheduled_departure_ist": { "type": "string", "minLength": 20 }
+      }
+    }
+  }
+}

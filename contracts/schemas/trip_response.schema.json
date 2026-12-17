@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TripResponse",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trip_id",
+    "trace_id",
+    "mode",
+    "evaluated_at_ist",
+    "risk",
+    "telemetry_health",
+    "evidence",
+    "alert_state",
+    "backup_routes",
+    "audit_timeline"
+  ],
+  "properties": {
+    "trip_id": { "type": "string", "minLength": 3 },
+    "trace_id": { "type": "string", "minLength": 3 },
+    "mode": { "type": "string", "enum": ["LIVE", "SIMULATION"] },
+    "evaluated_at_ist": { "type": "string", "minLength": 20 },
+    "risk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "survival_probability",
+        "confidence_margin",
+        "band",
+        "alert_threshold",
+        "hysteresis_reset_threshold",
+        "estimated_transfer_buffer_min",
+        "predicted_leg1_delay_min",
+        "net_margin_min"
+      ],
+      "properties": {
+        "survival_probability": { "type": "number", "minimum": 0, "maximum": 1 },
+        "confidence_margin": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "band": { "type": "string", "enum": ["GREEN", "AMBER", "RED"] },
+        "alert_threshold": { "type": "number", "minimum": 0.3, "maximum": 0.9 },
+        "hysteresis_reset_threshold": { "type": "number", "minimum": 0.4, "maximum": 1.0 },
+        "estimated_transfer_buffer_min": { "type": "integer", "minimum": 0 },
+        "predicted_leg1_delay_min": { "type": "integer", "minimum": 0 },
+        "net_margin_min": { "type": "integer" }
+      }
+    },
+    "telemetry_health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "fog_visibility_m",
+        "fog_reading_age_sec",
+        "train_ping_age_sec",
+        "warnings"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["HEALTHY", "DEGRADED_STALE", "UPSTREAM_UNAVAILABLE"]
+        },
+        "fog_visibility_m": { "type": ["integer", "null"], "minimum": 0 },
+        "fog_reading_age_sec": { "type": ["integer", "null"], "minimum": 0 },
+        "train_ping_age_sec": { "type": ["integer", "null"], "minimum": 0 },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" }
+    },
+    "alert_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "alert_sent",
+        "last_alerted_band",
+        "alert_epoch",
+        "sns_message_id",
+        "duplicate_suppressed_count"
+      ],
+      "properties": {
+        "alert_sent": { "type": "boolean" },
+        "last_alerted_band": { "type": "string", "enum": ["NONE", "AMBER", "RED"] },
+        "alert_epoch": { "type": "integer", "minimum": 0 },
+        "sns_message_id": { "type": ["string", "null"] },
+        "duplicate_suppressed_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "backup_routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rank",
+          "mode",
+          "service_id",
+          "departure_ist",
+          "arrival_ist",
+          "verified_margin_min",
+          "recovery_note"
+        ],
+        "properties": {
+          "rank": { "type": "integer", "minimum": 1 },
+          "mode": { "type": "string", "enum": ["TRAIN", "BUS", "CAB"] },
+          "service_id": { "type": "string", "minLength": 1 },
+          "departure_ist": { "type": "string", "minLength": 20 },
+          "arrival_ist": { "type": "string", "minLength": 20 },
+          "verified_margin_min": { "type": "integer" },
+          "recovery_note": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "audit_timeline": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["timestamp_ist", "event", "band", "prob", "detail"],
+        "properties": {
+          "timestamp_ist": { "type": "string", "minLength": 20 },
+          "event": {
+            "type": "string",
+            "enum": [
+              "EVALUATED",
+              "ALERT_DISPATCHED",
+              "DUPLICATE_SUPPRESSED",
+              "DEGRADED_DETECTED"
+            ]
+          },
+          "band": { "type": "string", "enum": ["GREEN", "AMBER", "RED"] },
+          "prob": { "type": "number", "minimum": 0, "maximum": 1 },
+          "detail": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

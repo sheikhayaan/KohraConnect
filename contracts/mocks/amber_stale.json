@@ -1,0 +1,64 @@
+{
+  "trip_id": "trip_9f82a1",
+  "trace_id": "req_1002am",
+  "mode": "SIMULATION",
+  "evaluated_at_ist": "2026-12-18T19:30:00+05:30",
+  "risk": {
+    "survival_probability": 0.64,
+    "confidence_margin": 0.12,
+    "band": "AMBER",
+    "alert_threshold": 0.6,
+    "hysteresis_reset_threshold": 0.7,
+    "estimated_transfer_buffer_min": 18,
+    "predicted_leg1_delay_min": 24,
+    "net_margin_min": 3
+  },
+  "telemetry_health": {
+    "status": "DEGRADED_STALE",
+    "fog_visibility_m": 250,
+    "fog_reading_age_sec": 300,
+    "train_ping_age_sec": 2280,
+    "warnings": [
+      "Train 12302 last GPS ping is 38 mins old; uncertainty band widened."
+    ]
+  },
+  "evidence": [
+    "Moderate fog at CNB (250m visibility) raises delay spread.",
+    "Stale Leg 1 ping (38 mins old) widens confidence margin to ±12%.",
+    "Net margin dropped to +3 min; monitoring closely near 60% alert threshold."
+  ],
+  "alert_state": {
+    "alert_sent": false,
+    "last_alerted_band": "NONE",
+    "alert_epoch": 0,
+    "sns_message_id": null,
+    "duplicate_suppressed_count": 0
+  },
+  "backup_routes": [
+    {
+      "rank": 1,
+      "mode": "TRAIN",
+      "service_id": "14116",
+      "departure_ist": "2026-12-18T23:40:00+05:30",
+      "arrival_ist": "2026-12-19T05:10:00+05:30",
+      "verified_margin_min": 88,
+      "recovery_note": "Standby rail option with 88-min verified transfer buffer."
+    }
+  ],
+  "audit_timeline": [
+    {
+      "timestamp_ist": "2026-12-18T19:15:00+05:30",
+      "event": "EVALUATED",
+      "band": "GREEN",
+      "prob": 0.91,
+      "detail": "Healthy telemetry (900m visibility, 5m delay)."
+    },
+    {
+      "timestamp_ist": "2026-12-18T19:30:00+05:30",
+      "event": "DEGRADED_DETECTED",
+      "band": "AMBER",
+      "prob": 0.64,
+      "detail": "Train ping 38m stale; uncertainty widened without silent fallback."
+    }
+  ]
+}

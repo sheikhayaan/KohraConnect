@@ -1,0 +1,80 @@
+{
+  "trip_id": "trip_9f82a1",
+  "trace_id": "req_1004dp",
+  "mode": "SIMULATION",
+  "evaluated_at_ist": "2026-12-18T19:46:00+05:30",
+  "risk": {
+    "survival_probability": 0.31,
+    "confidence_margin": 0.11,
+    "band": "RED",
+    "alert_threshold": 0.6,
+    "hysteresis_reset_threshold": 0.7,
+    "estimated_transfer_buffer_min": 18,
+    "predicted_leg1_delay_min": 52,
+    "net_margin_min": -25
+  },
+  "telemetry_health": {
+    "status": "DEGRADED_STALE",
+    "fog_visibility_m": 80,
+    "fog_reading_age_sec": 300,
+    "train_ping_age_sec": 2340,
+    "warnings": [
+      "Train 12302 last GPS ping is 39 mins old; uncertainty band widened."
+    ]
+  },
+  "evidence": [
+    "Dense fog at CNB corridor (80m visibility) drives severe delay tail risk.",
+    "Last Leg 1 ping is 39 mins stale (+11% uncertainty penalty).",
+    "Luggage/elderly profile needs 18 min buffer; projected net margin is -25 min."
+  ],
+  "alert_state": {
+    "alert_sent": true,
+    "last_alerted_band": "RED",
+    "alert_epoch": 1,
+    "sns_message_id": "9a7e4f12-8b3c-4d1e-901a-abcdef123456",
+    "duplicate_suppressed_count": 1
+  },
+  "backup_routes": [
+    {
+      "rank": 1,
+      "mode": "TRAIN",
+      "service_id": "14116",
+      "departure_ist": "2026-12-18T23:40:00+05:30",
+      "arrival_ist": "2026-12-19T05:10:00+05:30",
+      "verified_margin_min": 60,
+      "recovery_note": "Confirmed 60-min buffer even under current 52-min Leg 1 delay."
+    },
+    {
+      "rank": 2,
+      "mode": "TRAIN",
+      "service_id": "12582",
+      "departure_ist": "2026-12-19T00:25:00+05:30",
+      "arrival_ist": "2026-12-19T06:00:00+05:30",
+      "verified_margin_min": 105,
+      "recovery_note": "High-safety overnight backup with 105-min verified transfer buffer."
+    }
+  ],
+  "audit_timeline": [
+    {
+      "timestamp_ist": "2026-12-18T19:15:00+05:30",
+      "event": "EVALUATED",
+      "band": "GREEN",
+      "prob": 0.91,
+      "detail": "Healthy telemetry (900m visibility, 5m delay)."
+    },
+    {
+      "timestamp_ist": "2026-12-18T19:45:00+05:30",
+      "event": "ALERT_DISPATCHED",
+      "band": "RED",
+      "prob": 0.31,
+      "detail": "DynamoDB conditional lock acquired; SNS alert sent with 2 verified backups."
+    },
+    {
+      "timestamp_ist": "2026-12-18T19:46:00+05:30",
+      "event": "DUPLICATE_SUPPRESSED",
+      "band": "RED",
+      "prob": 0.31,
+      "detail": "ConditionalCheckFailedException caught; duplicate SNS alert suppressed."
+    }
+  ]
+}

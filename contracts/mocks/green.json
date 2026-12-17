@@ -1,0 +1,45 @@
+{
+  "trip_id": "trip_9f82a1",
+  "trace_id": "req_1001gr",
+  "mode": "SIMULATION",
+  "evaluated_at_ist": "2026-12-18T19:15:00+05:30",
+  "risk": {
+    "survival_probability": 0.91,
+    "confidence_margin": 0.04,
+    "band": "GREEN",
+    "alert_threshold": 0.6,
+    "hysteresis_reset_threshold": 0.7,
+    "estimated_transfer_buffer_min": 18,
+    "predicted_leg1_delay_min": 5,
+    "net_margin_min": 22
+  },
+  "telemetry_health": {
+    "status": "HEALTHY",
+    "fog_visibility_m": 900,
+    "fog_reading_age_sec": 120,
+    "train_ping_age_sec": 95,
+    "warnings": []
+  },
+  "evidence": [
+    "Clear corridor visibility at CNB (900m) keeps delay variance low.",
+    "Fresh Leg 1 telemetry (95 sec old) yields tight ±4% confidence margin.",
+    "Projected +22 min net margin comfortably exceeds 18 min transfer buffer."
+  ],
+  "alert_state": {
+    "alert_sent": false,
+    "last_alerted_band": "NONE",
+    "alert_epoch": 0,
+    "sns_message_id": null,
+    "duplicate_suppressed_count": 0
+  },
+  "backup_routes": [],
+  "audit_timeline": [
+    {
+      "timestamp_ist": "2026-12-18T19:15:00+05:30",
+      "event": "EVALUATED",
+      "band": "GREEN",
+      "prob": 0.91,
+      "detail": "Healthy telemetry (900m visibility, 5m delay). No alert needed."
+    }
+  ]
+}

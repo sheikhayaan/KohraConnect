@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TelemetryUpdatedEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["Source", "DetailType", "Detail"],
+  "properties": {
+    "Source": { "type": "string", "const": "kohraconnect.simulator" },
+    "DetailType": { "type": "string", "const": "TelemetryUpdated" },
+    "Detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trip_id",
+        "trace_id",
+        "fog_visibility_m",
+        "leg1_delay_min",
+        "train_ping_age_sec",
+        "upstream_status",
+        "replay_duplicate"
+      ],
+      "properties": {
+        "trip_id": { "type": "string", "minLength": 3 },
+        "trace_id": { "type": "string", "minLength": 3 },
+        "fog_visibility_m": { "type": ["integer", "null"], "minimum": 0 },
+        "leg1_delay_min": { "type": "integer", "minimum": 0, "maximum": 720 },
+        "train_ping_age_sec": { "type": ["integer", "null"], "minimum": 0 },
+        "upstream_status": {
+          "type": "string",
+          "enum": ["HEALTHY", "DEGRADED_STALE", "UPSTREAM_UNAVAILABLE"]
+        },
+        "replay_duplicate": { "type": "boolean" }
+      }
+    }
+  }
+}

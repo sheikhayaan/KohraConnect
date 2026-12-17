@@ -1,0 +1,11 @@
+# Replace @leader, @person1, @person2, @person3 with your team's real GitHub usernames.
+/AGENTS.md       @leader
+/.agents/        @leader
+/contracts/      @leader
+/README.md       @leader
+/AI_TOOLS.md     @leader
+/infra/          @person1
+/engine/         @person2
+/frontend/       @person3
+/integration/    @leader
+/tests/          @leader
