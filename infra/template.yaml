@@ -1,0 +1,311 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: KohraConnect AWS SAM infrastructure for winter transit risk evaluation
+
+Parameters:
+  AllowedCorsOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Frontend origin allowed to call the KohraConnect HTTP API
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 256
+
+Resources:
+  KohraConnectTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: KohraConnectTable
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  KohraConnectBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: KohraConnectBus
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  KohraConnectTelemetryRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: KohraConnectTelemetryUpdatedRule
+      EventBusName: !Ref KohraConnectBus
+      EventPattern:
+        source:
+          - kohraconnect.simulator
+        detail-type:
+          - TelemetryUpdated
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt EvaluatorFunction.Arn
+          Id: KohraConnectEvaluator
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  EvaluatorInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref EvaluatorFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt KohraConnectTelemetryRule.Arn
+
+  KohraConnectDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: KohraConnectDlq
+      SqsManagedSseEnabled: true
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  KohraConnectSnsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: KohraConnectAlerts
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  ApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ApiDynamoDBAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource: !GetAtt KohraConnectTable.Arn
+        - PolicyName: ApiEventBridgeAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: events:PutEvents
+                Resource: !GetAtt KohraConnectBus.Arn
+        - PolicyName: ApiCloudWatchLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*:log-stream:*
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  EvaluatorFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: EvaluatorDynamoDBAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource: !GetAtt KohraConnectTable.Arn
+        - PolicyName: EvaluatorSnsAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref KohraConnectSnsTopic
+        - PolicyName: EvaluatorDlqAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt KohraConnectDlq.Arn
+        - PolicyName: EvaluatorCloudWatchLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*:log-stream:*
+      Tags:
+        - Key: Project
+          Value: KohraConnect
+        - Key: Event
+          Value: WinterHacks2026
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: KohraConnectApi
+      CodeUri: ..
+      Handler: integration.api_handler.lambda_handler
+      Role: !GetAtt ApiFunctionRole.Arn
+      Environment:
+        Variables:
+          DYNAMODB_TABLE_NAME: !Ref KohraConnectTable
+          EVENT_BUS_NAME: !Ref KohraConnectBus
+          SNS_TOPIC_ARN: !Ref KohraConnectSnsTopic
+          ALLOWED_CORS_ORIGIN: !Ref AllowedCorsOrigin
+      Tags:
+        Project: KohraConnect
+        Event: WinterHacks2026
+      Events:
+        OptionsProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /{proxy+}
+            Method: OPTIONS
+        CreateTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /trips
+            Method: POST
+        GetTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /trips/{trip_id}
+            Method: GET
+        SimulateTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /trips/{trip_id}/simulate
+            Method: POST
+
+  EvaluatorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: KohraConnectEvaluator
+      CodeUri: ..
+      Handler: integration.evaluator_handler.lambda_handler
+      Role: !GetAtt EvaluatorFunctionRole.Arn
+      Environment:
+        Variables:
+          DYNAMODB_TABLE_NAME: !Ref KohraConnectTable
+          EVENT_BUS_NAME: !Ref KohraConnectBus
+          SNS_TOPIC_ARN: !Ref KohraConnectSnsTopic
+          ALLOWED_CORS_ORIGIN: !Ref AllowedCorsOrigin
+
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt KohraConnectDlq.Arn
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        MaximumEventAgeInSeconds: 3600
+      Tags:
+        Project: KohraConnect
+        Event: WinterHacks2026
+
+  KohraConnectHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedCorsOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Trace-Id
+        MaxAge: 600
+      Tags:
+        Project: KohraConnect
+        Event: WinterHacks2026
+
+Outputs:
+  ApiBaseUrl:
+    Description: Public base URL for the KohraConnect HTTP API
+    Value: !Sub https://${KohraConnectHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+
+  TableName:
+    Description: Name of the KohraConnect DynamoDB table
+    Value: !Ref KohraConnectTable
+
+  EventBusName:
+    Description: Name of the custom KohraConnect EventBridge bus
+    Value: !Ref KohraConnectBus
+
+  SnsTopicArn:
+    Description: ARN of the KohraConnect SNS alert topic
+    Value: !Ref KohraConnectSnsTopic
+
+  DlqUrl:
+    Description: URL of the KohraConnect SQS dead-letter queue
+    Value: !Ref KohraConnectDlq
