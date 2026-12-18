@@ -2,6 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../App';
+import { BackupRoutesPanel } from '../components/recovery/BackupRoutesPanel';
+import { MOCK_RED_ALERT } from '../mocks/mockResponses';
 import { resetMockStore } from '../mocks/mockService';
 
 describe('KohraConnect Single-Screen Dashboard Flow', () => {
@@ -88,5 +90,16 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
         screen.getByText(/Enter a 5-digit Indian Railways train number/i),
       ).toBeInTheDocument();
     });
+
+    expect(
+      screen.getByText(/AWS SNS confirmation link in their inbox/i),
+    ).toBeInTheDocument();
+  });
+
+  it('shows honest empty-corridor message and signed negative margin on non-GREEN trips without backups', () => {
+    render(<BackupRoutesPanel trip={{ ...MOCK_RED_ALERT, backup_routes: [] }} />);
+    expect(screen.getByText(/No verified onward backup found for this corridor/i)).toBeInTheDocument();
+    expect(screen.getByText('-25 min')).toBeInTheDocument();
+    expect(screen.queryByText('+-25 min')).not.toBeInTheDocument();
   });
 });

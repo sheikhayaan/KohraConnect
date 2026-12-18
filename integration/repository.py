@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from integration.config import IntegrationConfig, load_config
@@ -36,14 +38,50 @@ def is_conditional_check_failed(exc: Exception) -> bool:
     return type(exc).__name__ == "ConditionalCheckFailedException"
 
 
+def floats_to_decimals(value: Any) -> Any:
+    """Recursively convert finite Python floats to Decimal for boto3 DynamoDB safety."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"Non-finite float not supported by DynamoDB: {value!r}")
+        return Decimal(str(value))
+    if isinstance(value, list):
+        return [floats_to_decimals(item) for item in value]
+    if isinstance(value, dict):
+        return {k: floats_to_decimals(v) for k, v in value.items()}
+    return value
+
+
+def decimals_to_native(value: Any) -> Any:
+    """Recursively convert Decimal values back to int or float for JSON/jsonschema."""
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"Non-finite Decimal returned from DynamoDB: {value!r}")
+        return int(value) if value == value.to_integral_value() and "." not in str(value) else float(value)
+    if isinstance(value, list):
+        return [decimals_to_native(item) for item in value]
+    if isinstance(value, dict):
+        return {k: decimals_to_native(v) for k, v in value.items()}
+    return value
+
+
 def to_ddb_attr(value: Any) -> dict[str, Any]:
     """Convert a Python value into DynamoDB low-level AttributeValue JSON."""
     if value is None:
         return {"NULL": True}
     if isinstance(value, bool):
         return {"BOOL": value}
-    if isinstance(value, (int, float)):
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"Non-finite Decimal not supported by DynamoDB: {value!r}")
         return {"N": str(value)}
+    if isinstance(value, int):
+        return {"N": str(value)}
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"Non-finite float not supported by DynamoDB: {value!r}")
+        return {"N": str(Decimal(str(value)))}
     if isinstance(value, str):
         return {"S": value}
     if isinstance(value, list):

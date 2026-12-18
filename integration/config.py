@@ -27,7 +27,9 @@ def load_config(environ: Mapping[str, str] | None = None) -> IntegrationConfig:
     dynamodb_table_name = (env.get("DYNAMODB_TABLE_NAME") or "KohraConnectTable").strip()
     event_bus_name = (env.get("EVENT_BUS_NAME") or "KohraConnectBus").strip()
     sns_topic_arn = (env.get("SNS_TOPIC_ARN") or "").strip()
-    allowed_cors_origin = (env.get("ALLOWED_CORS_ORIGIN") or "http://localhost:5173").strip()
+    allowed_cors_origin = (
+        (env.get("ALLOWED_CORS_ORIGIN") or "http://localhost:5173").strip().rstrip("/")
+    )
 
     return IntegrationConfig(
         aws_region=aws_region,

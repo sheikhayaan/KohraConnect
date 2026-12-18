@@ -484,6 +484,12 @@ export function JourneyForm({
                   {errors.alert_destination.message}
                 </p>
               )}
+              {channelType === 'email' && (
+                <p className="mt-1 text-[11px] text-[var(--ink-secondary)]">
+                  Custom emails must click the AWS SNS confirmation link in their inbox to receive
+                  alerts.
+                </p>
+              )}
             </div>
 
             <div className="sm:col-span-4">

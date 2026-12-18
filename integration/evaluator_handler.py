@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from integration.config import IntegrationConfig, load_config
@@ -21,10 +22,16 @@ def _normalize_eventbridge_payload(event: Any) -> Any:
     if not isinstance(event, dict):
         return event
     if "source" in event or "detail-type" in event or "detail" in event:
+        raw_detail = event.get("detail")
+        if isinstance(raw_detail, str):
+            try:
+                raw_detail = json.loads(raw_detail)
+            except json.JSONDecodeError:
+                pass
         return {
             "Source": event.get("source"),
             "DetailType": event.get("detail-type"),
-            "Detail": event.get("detail"),
+            "Detail": raw_detail,
         }
     return event
 

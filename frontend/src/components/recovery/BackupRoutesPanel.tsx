@@ -1,6 +1,6 @@
 import { Bus, Car, TrainFront } from 'lucide-react';
 import type { BackupMode, TripResponse } from '../../types/contracts';
-import { formatIstDateTimeShort } from '../../utils/formatters';
+import { formatIstDateTimeShort, formatSignedMinutes } from '../../utils/formatters';
 
 const MODE_ICON: Record<BackupMode, typeof TrainFront> = {
   TRAIN: TrainFront,
@@ -29,9 +29,11 @@ export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
 
       {backup_routes.length === 0 ? (
         <p className="border-t border-[var(--border-hairline)] pt-2.5 text-xs text-[var(--ink-secondary)]">
-          No backup diversion required — primary connection is {risk.band} with a{' '}
+          {risk.band === 'GREEN'
+            ? 'No backup diversion required — primary connection is GREEN with a '
+            : `No verified onward backup found for this corridor — primary connection is ${risk.band} with a `}
           <span className="font-mono font-medium text-[var(--ink-primary)] tabular-nums">
-            +{risk.net_margin_min} min
+            {formatSignedMinutes(risk.net_margin_min)}
           </span>{' '}
           net margin.
         </p>
