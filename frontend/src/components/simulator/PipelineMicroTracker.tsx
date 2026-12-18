@@ -25,11 +25,11 @@ export function PipelineMicroTracker({
     <div
       aria-label="Pipeline progress indicator"
       data-testid="pipeline-micro-tracker"
-      className="mt-3 border-t border-[var(--border-hairline)] pt-2.5"
+      className="mt-3 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-slate-950/60 px-3 py-2"
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px]">
         <span className="font-mono text-[10px] text-[var(--ink-muted)] uppercase">
-          UI progress:
+          Pipeline:
         </span>
 
         {NODES.map((node, idx) => {
@@ -37,27 +37,31 @@ export function PipelineMicroTracker({
           const isCurrent = isRunning && activeStep === node.id;
           const isSns = node.id === 4;
 
-          let dotClass = 'bg-[var(--border-strong)]';
-          let labelClass = 'text-[var(--ink-muted)]';
+          let dotClass = 'bg-slate-600';
+          let pillClass = 'border-transparent text-[var(--ink-muted)]';
           let suffix = '';
 
           if (isSns && isShieldBlocked) {
-            dotClass = 'animate-shield-pulse bg-[var(--risk-amber)]';
-            labelClass = 'font-semibold text-[var(--risk-amber-ink)]';
+            dotClass = 'bg-amber-400';
+            pillClass =
+              'animate-shield-pulse rounded-full border border-[var(--risk-amber-border)] bg-[var(--risk-amber-bg)] px-2 py-0.5 font-semibold text-[var(--risk-amber-ink)]';
             suffix = ' · Shield Blocked';
           } else if (isSns && isDispatched) {
-            dotClass = 'bg-[var(--risk-red)]';
-            labelClass = 'font-semibold text-[var(--risk-red-ink)]';
+            dotClass = 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.85)]';
+            pillClass =
+              'rounded-full border border-[var(--risk-red-border)] bg-[var(--risk-red-bg)] px-2 py-0.5 font-semibold text-[var(--risk-red-ink)]';
             suffix = ' · Alert Sent';
           } else if (isLit) {
-            dotClass = isCurrent ? 'animate-node-active bg-[var(--risk-green)]' : 'bg-[var(--risk-green)]';
-            labelClass = 'font-medium text-[var(--ink-primary)]';
+            dotClass = isCurrent
+              ? 'animate-node-active bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
+              : 'bg-emerald-400';
+            pillClass = 'font-medium text-[var(--ink-primary)]';
             if (isSns && !isRunning) suffix = ' · Standby';
           }
 
           return (
             <div key={node.id} className="flex items-center gap-2">
-              <span className={`inline-flex items-center gap-1.5 font-mono ${labelClass}`}>
+              <span className={`inline-flex items-center gap-1.5 font-mono ${pillClass}`}>
                 <span className={`h-2 w-2 rounded-full ${dotClass}`} aria-hidden="true" />
                 <span>
                   {node.label}
@@ -69,7 +73,7 @@ export function PipelineMicroTracker({
                 <span
                   aria-hidden="true"
                   className={`h-px w-4 ${
-                    activeStep > node.id ? 'bg-[var(--risk-green)]' : 'bg-[var(--border-hairline)]'
+                    activeStep > node.id ? 'bg-emerald-400/70' : 'bg-white/15'
                   }`}
                 />
               )}

@@ -11,6 +11,7 @@ from uuid import uuid4
 from integration.config import IntegrationConfig, load_config
 from integration.engine_adapter import EngineCallable, evaluate_trip
 from integration.logging_utils import StructuredLogger, now_ist_iso, redact_destination
+from integration.notifier import ensure_trip_subscription
 from integration.repository import TripRepository
 from integration.telemetry import VALID_SCENARIOS, WeatherReading, build_scenario_event
 from integration.validation import (
@@ -106,6 +107,24 @@ def _get_eventbridge_client(config: IntegrationConfig, injected: Any | None) -> 
     return boto3.client("events", region_name=config.aws_region)
 
 
+def _sns_status_detail(channel_type: str, status: str) -> str:
+    if status == "confirmation_sent":
+        if channel_type == "webhook":
+            return "SNS HTTPS subscription created — confirm endpoint to activate alerts."
+        return "SNS confirmation email sent — click the link from AWS Notifications to activate alerts."
+    if status == "already_confirmed":
+        return "SNS subscription already confirmed."
+    if status == "pending_confirmation":
+        return "SNS confirmation still pending — check inbox/spam."
+    if status == "skipped_example_domain":
+        return "SNS auto-subscribe skipped for example/test domain."
+    if status in {"skipped_unsafe_webhook", "skipped_invalid_email", "skipped_unsupported_channel"}:
+        return "SNS auto-subscribe skipped: webhook requires public HTTPS URL."
+    if status == "disabled":
+        return "SNS disabled (local mode)."
+    return "SNS auto-subscribe skipped (non-blocking error)."
+
+
 def _handle_create_trip(
     *,
     event: dict[str, Any],
@@ -114,6 +133,7 @@ def _handle_create_trip(
     repo: TripRepository,
     logger: StructuredLogger,
     engine_fn: EngineCallable | None,
+    sns_client: Any | None = None,
 ) -> dict[str, Any]:
     payload = _parse_json_body(event, config.max_body_bytes)
     trip_config = validate_trip_request(payload)
@@ -134,6 +154,18 @@ def _handle_create_trip(
         trip_config, baseline_detail, evaluated_at_ist, engine_fn=engine_fn
     )
     risk = eval_result["risk"]
+
+    channel = trip_config["alert_channel"]
+    sub_status = ensure_trip_subscription(
+        channel["type"],
+        channel["destination"],
+        config=config,
+        sns_client=sns_client,
+        logger=logger,
+        trace_id=trace_id,
+        trip_id=trip_id,
+    )
+    sns_note = _sns_status_detail(channel["type"], sub_status)
 
     initial_response = {
         "trip_id": trip_id,
@@ -157,7 +189,7 @@ def _handle_create_trip(
                 "event": "EVALUATED",
                 "band": risk["band"],
                 "prob": risk["survival_probability"],
-                "detail": "Trip registered; initial baseline evaluation completed.",
+                "detail": f"Trip registered; initial baseline evaluation completed. {sns_note}",
             }
         ],
     }
@@ -328,6 +360,7 @@ def lambda_handler(
     config: IntegrationConfig | None = None,
     repository: TripRepository | None = None,
     eventbridge_client: Any | None = None,
+    sns_client: Any | None = None,
     engine_fn: EngineCallable | None = None,
     weather_fetcher: Callable[..., WeatherReading] | None = None,
     logger: StructuredLogger | None = None,
@@ -351,6 +384,7 @@ def lambda_handler(
                 repo=repo,
                 logger=log,
                 engine_fn=engine_fn,
+                sns_client=sns_client,
             )
 
         path_params = (event or {}).get("pathParameters") or {}

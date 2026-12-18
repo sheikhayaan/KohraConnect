@@ -101,13 +101,13 @@ export function SimulatorToolbar({
   return (
     <section
       aria-label="Demo controls"
-      className="surface-panel px-4 py-3.5 sm:px-5"
+      className="surface-panel px-4 py-4 sm:px-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-2.5">
           <h2 className="section-heading">Demo controls</h2>
           <span className="text-xs text-[var(--ink-secondary)]">
-            Trigger weather and telemetry conditions for this trip.
+            Simulate weather and telemetry conditions in real time.
           </span>
         </div>
 
@@ -129,7 +129,7 @@ export function SimulatorToolbar({
               checked={useLiveWeather}
               disabled={mockMode || isSimulating}
               onChange={(e) => onToggleLiveWeather(e.target.checked)}
-              className="accent-[var(--ink-primary)]"
+              className="accent-sky-400"
             />
             <span>Live Open-Meteo weather</span>
           </label>
@@ -152,7 +152,7 @@ export function SimulatorToolbar({
 
       {!collapsed && (
         <div className="mt-3">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {SCENARIOS.map(({ id, label, subtitle }) => {
               const isRunningThis = isSimulating && activeScenario === id;
               return (
@@ -161,7 +161,7 @@ export function SimulatorToolbar({
                   type="button"
                   onClick={() => handleTriggerScenario(id)}
                   disabled={isSimulating}
-                  className="flex items-start justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/55 px-3 py-2 text-left transition-colors hover:border-[var(--ink-primary)] hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+                  className="flex cursor-pointer items-start justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-input)] px-3 py-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-sky-400/50 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <div>
                     <span className="block text-xs font-semibold text-[var(--ink-primary)]">
@@ -173,7 +173,7 @@ export function SimulatorToolbar({
                   </div>
                   {isRunningThis && (
                     <Loader2
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ink-primary)]"
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-sky-400"
                       aria-hidden="true"
                     />
                   )}
@@ -191,7 +191,7 @@ export function SimulatorToolbar({
           {pendingTraceId && (
             <p
               aria-live="polite"
-              className="mt-2 flex items-center gap-1.5 font-mono text-xs text-[var(--ink-secondary)] tabular-nums"
+              className="mt-2 flex items-center gap-1.5 font-mono text-xs text-sky-300 tabular-nums"
             >
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               Waiting for evaluation trace {pendingTraceId}...

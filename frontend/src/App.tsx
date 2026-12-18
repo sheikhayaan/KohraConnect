@@ -179,14 +179,14 @@ function KohraConnectWorkspace() {
     <div className="relative min-h-screen overflow-x-clip bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       <AmbientBandBackdrop band={isDashboardVisible && trip ? trip.risk.band : null} />
       <FogOverlay
-        active={isDashboardVisible && Boolean(trip)}
-        visibilityMeters={trip ? trip.telemetry_health.fog_visibility_m : 900}
+        active
+        visibilityMeters={isDashboardVisible && trip ? trip.telemetry_health.fog_visibility_m : 620}
       />
 
       <div className="relative z-10">
         <TopBar hasActiveTrip={Boolean(workflow.tripId)} onNewJourney={handleNewJourney} />
 
-        <main className="mx-auto max-w-[1240px] space-y-5 px-4 py-5 sm:px-6 sm:py-6">
+        <main className="mx-auto max-w-[1240px] space-y-5 px-4 pt-5 pb-28 sm:px-6 sm:pt-6">
           {!isDashboardVisible ? (
             <JourneyForm
               onSubmitTrip={handleRegisterTrip}

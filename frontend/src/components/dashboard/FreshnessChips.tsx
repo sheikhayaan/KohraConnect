@@ -15,14 +15,14 @@ export function FreshnessChips({ telemetryHealth }: { telemetryHealth: Telemetry
   );
 
   return (
-    <section aria-label="Telemetry freshness" className="space-y-2">
+    <section aria-label="Telemetry freshness" className="ruled-section space-y-2.5">
       <div className="flex items-baseline justify-between">
         <h2 className="section-heading">Telemetry freshness</h2>
         <span className="font-mono text-[11px] text-[var(--ink-muted)]">Stale &gt; 15m</span>
       </div>
 
-      <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)] text-xs">
-        <div className="flex items-center justify-between gap-2 py-2">
+      <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] text-xs">
+        <div className="flex items-center justify-between gap-2 py-2.5">
           <div className="min-w-0">
             <span className="font-medium text-[var(--ink-primary)]">Fog visibility</span>
             <span className="ml-2 font-mono text-[var(--ink-secondary)] tabular-nums">
@@ -37,7 +37,7 @@ export function FreshnessChips({ telemetryHealth }: { telemetryHealth: Telemetry
           <FreshnessTag level={fogLevel} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 py-2">
+        <div className="flex items-center justify-between gap-2 pt-2.5">
           <div className="min-w-0">
             <span className="font-medium text-[var(--ink-primary)]">Leg 1 GPS ping</span>
             <span className="ml-2 font-mono text-[var(--ink-secondary)] tabular-nums">

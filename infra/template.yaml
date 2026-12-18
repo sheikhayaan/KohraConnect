@@ -129,6 +129,15 @@ Resources:
               - Effect: Allow
                 Action: events:PutEvents
                 Resource: !GetAtt KohraConnectBus.Arn
+        - PolicyName: ApiSnsSubscribeAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sns:Subscribe
+                  - sns:ListSubscriptionsByTopic
+                Resource: !Ref KohraConnectSnsTopic
         - PolicyName: ApiCloudWatchLogs
           PolicyDocument:
             Version: "2012-10-17"

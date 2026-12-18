@@ -9,17 +9,44 @@ export function TopBar({ hasActiveTrip, onNewJourney }: TopBarProps) {
   const mockMode = isMockMode();
 
   return (
-    <header className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95">
-      <div className="mx-auto flex max-w-[1240px] flex-wrap items-baseline justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <span className="text-base font-bold tracking-tight text-[var(--ink-primary)]">
-            KohraConnect
-          </span>
-          <span className="text-xs text-[var(--ink-secondary)]">
+    <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[#0b0f14]/80 backdrop-blur-md">
+      <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/10 text-sky-300"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
+                <path
+                  d="M4 12H20"
+                  stroke="currentColor"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.75"
+                  strokeDasharray="3 2"
+                />
+                <circle cx="6.5" cy="12" r="2.2" fill="#0b0f14" stroke="#38bdf8" strokeWidth="1.8" />
+                <circle cx="12" cy="12" r="2.6" fill="#10b981" />
+                <circle cx="17.5" cy="12" r="2.2" fill="#0b0f14" stroke="#94a3b8" strokeWidth="1.8" />
+              </svg>
+            </span>
+            <span className="text-base font-bold tracking-tight text-[var(--ink-primary)]">
+              KohraConnect
+            </span>
+          </div>
+
+          <span className="hidden text-xs text-[var(--ink-secondary)] sm:inline">
             North India rail connection monitor
           </span>
-          <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-            · {mockMode ? 'Mock mode' : 'Live AWS ap-south-1'}
+
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                mockMode ? 'bg-amber-400' : 'bg-emerald-400'
+              }`}
+              aria-hidden="true"
+            />
+            {mockMode ? 'Mock mode' : 'Live AWS ap-south-1'}
           </span>
         </div>
 
@@ -27,7 +54,7 @@ export function TopBar({ hasActiveTrip, onNewJourney }: TopBarProps) {
           <button
             type="button"
             onClick={onNewJourney}
-            className="text-xs font-medium text-[var(--ink-primary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:decoration-[var(--ink-primary)]"
+            className="rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-slate-800"
           >
             New trip
           </button>

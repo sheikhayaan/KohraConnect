@@ -21,6 +21,10 @@ export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
           <p className="text-xs text-[var(--ink-secondary)]">
             Schedule-verified onward connections ranked by transfer margin.
           </p>
+          <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+            Curated reference timetable (11 corridors) — verify running days and live seats on IRCTC
+            before booking.
+          </p>
         </div>
         <span className="font-mono text-xs text-[var(--ink-secondary)] tabular-nums">
           {backup_routes.length} {backup_routes.length === 1 ? 'option' : 'options'}
@@ -38,7 +42,7 @@ export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
           net margin.
         </p>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+        <div className="space-y-2.5">
           {backup_routes.map((route) => {
             const Icon = MODE_ICON[route.mode];
             const isTopRanked = route.rank === 1;
@@ -47,10 +51,10 @@ export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
               <article
                 key={`${route.rank}-${route.service_id}`}
                 data-testid={`backup-card-rank-${route.rank}`}
-                className={`px-3 py-3 transition-transform duration-150 hover:-translate-y-0.5 ${
+                className={`rounded-[var(--radius-panel)] border px-3.5 py-3 backdrop-blur-md transition-all duration-150 hover:-translate-y-0.5 ${
                   isTopRanked
-                    ? 'border-l-2 border-l-[var(--risk-green)] bg-[var(--bg-surface)]'
-                    : 'bg-[var(--bg-surface)]/55 hover:bg-[var(--bg-surface)]'
+                    ? 'border-emerald-400/45 bg-emerald-950/20 shadow-[0_0_24px_-10px_rgba(16,185,129,0.45)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-input)] hover:border-[var(--border-strong)]'
                 }`}
               >
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-center">
@@ -75,7 +79,7 @@ export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
 
                   <div className="flex sm:col-span-3 sm:justify-end">
                     <span
-                      className={`inline-flex items-center rounded-[var(--radius-control)] border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums ${
                         isTopRanked
                           ? 'border-[var(--risk-green-border)] bg-[var(--risk-green-bg)] text-[var(--risk-green-ink)]'
                           : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-primary)]'

@@ -51,7 +51,7 @@ export function ActiveJourneyBar({ trip, tripContext, onEditNewTrip }: ActiveJou
         <button
           type="button"
           onClick={onEditNewTrip}
-          className="text-xs font-medium text-[var(--ink-primary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:decoration-[var(--ink-primary)]"
+          className="cursor-pointer text-xs font-medium text-sky-300 underline decoration-sky-400/40 underline-offset-4 hover:text-sky-200 hover:decoration-sky-300"
         >
           Edit trip
         </button>
