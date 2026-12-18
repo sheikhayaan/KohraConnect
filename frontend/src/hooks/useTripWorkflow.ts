@@ -59,6 +59,7 @@ export function useTripWorkflow(initialTripId: string | null) {
       setPendingTraceId(null);
       setActiveScenario(null);
       setPollTimedOut(false);
+      void queryClient.cancelQueries({ queryKey: ['trip'] });
       setTripId(created.trip_id);
       queryClient.setQueryData(['trip', created.trip_id], created);
 
@@ -90,6 +91,9 @@ export function useTripWorkflow(initialTripId: string | null) {
       clearPollTimeout();
       setPollTimedOut(false);
       setActiveScenario(scenario);
+      if (tripId) {
+        void queryClient.cancelQueries({ queryKey: ['trip', tripId] });
+      }
     },
     onSuccess: ({ traceId, immediateState }) => {
       if (immediateState && tripId && isMockMode()) {
@@ -100,6 +104,9 @@ export function useTripWorkflow(initialTripId: string | null) {
       }
 
       setPendingTraceId(traceId);
+      if (tripId) {
+        void queryClient.invalidateQueries({ queryKey: ['trip', tripId] });
+      }
       pollTimerRef.current = window.setTimeout(() => {
         setPendingTraceId(null);
         setActiveScenario(null);

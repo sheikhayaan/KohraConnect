@@ -49,7 +49,7 @@ export function RiskBandBadge({ band, size = 'sm' }: BandBadgeProps) {
   );
 }
 
-export type FreshnessLevel = 'FRESH' | 'STALE' | 'MISSING';
+export type FreshnessLevel = 'FRESH' | 'BASELINE' | 'STALE' | 'MISSING';
 
 export function deriveFreshnessLevel(
   ageSec: number | null,
@@ -60,6 +60,9 @@ export function deriveFreshnessLevel(
     return 'MISSING';
   }
   if (ageSec === null) {
+    if (status === 'HEALTHY') {
+      return 'BASELINE';
+    }
     return status === 'UPSTREAM_UNAVAILABLE' ? 'MISSING' : 'STALE';
   }
   if (ageSec > 900) {
@@ -86,6 +89,14 @@ const FRESHNESS_STYLE: Record<
     border: 'border-[var(--risk-green-border)]',
     pulseDotClass: null,
     Icon: CheckCircle2,
+  },
+  BASELINE: {
+    label: 'BASELINE',
+    bg: 'bg-sky-500/10',
+    ink: 'text-sky-200',
+    border: 'border-sky-400/35',
+    pulseDotClass: null,
+    Icon: Clock,
   },
   STALE: {
     label: 'STALE',

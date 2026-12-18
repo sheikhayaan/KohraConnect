@@ -562,8 +562,8 @@ export function JourneyForm({
                 >
                   Alert threshold
                 </label>
-                <span className="font-mono font-semibold text-[var(--ink-primary)] tabular-nums">
-                  &lt; {Math.round(threshold * 100)}% (hysteresis reset ≥ {hysteresisReset}%)
+                <span className="whitespace-nowrap font-mono font-semibold text-[var(--ink-primary)] tabular-nums">
+                  &lt; {Math.round(threshold * 100)}% (reset ≥ {hysteresisReset}%)
                 </span>
               </div>
               <input

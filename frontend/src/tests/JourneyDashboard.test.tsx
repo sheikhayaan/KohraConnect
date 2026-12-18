@@ -3,9 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../App';
 import { AlertStatePanel } from '../components/alerts/AlertStatePanel';
+import { EvidenceList } from '../components/dashboard/EvidenceList';
+import { FreshnessChips } from '../components/dashboard/FreshnessChips';
 import { BackupRoutesPanel } from '../components/recovery/BackupRoutesPanel';
-import { MOCK_GREEN, MOCK_RED_ALERT } from '../mocks/mockResponses';
+import { MOCK_AMBER_STALE, MOCK_GREEN, MOCK_RED_ALERT } from '../mocks/mockResponses';
 import { resetMockStore } from '../mocks/mockService';
+import { formatPercent } from '../utils/formatters';
 
 describe('KohraConnect Single-Screen Dashboard Flow', () => {
   beforeEach(() => {
@@ -154,5 +157,34 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
     expect(screen.getByText(/No verified onward backup found for this corridor/i)).toBeInTheDocument();
     expect(screen.getByText('-25 min')).toBeInTheDocument();
     expect(screen.queryByText('+-25 min')).not.toBeInTheDocument();
+  });
+
+  it('never formats literal 100% or 0%, formats baseline vs stale freshness cleanly, and humanizes profile labels', () => {
+    expect(formatPercent(1.0)).toBe('99%');
+    expect(formatPercent(0.0)).toBe('1%');
+    expect(formatPercent(0.62)).toBe('62%');
+
+    const { rerender } = render(
+      <FreshnessChips
+        telemetryHealth={{
+          status: 'HEALTHY',
+          fog_visibility_m: 900,
+          fog_reading_age_sec: null,
+          train_ping_age_sec: 30,
+          warnings: [],
+        }}
+      />,
+    );
+    expect(screen.getByText(/Simulated baseline/i)).toBeInTheDocument();
+    expect(screen.getByText('BASELINE')).toBeInTheDocument();
+    expect(screen.getByText('30s ago')).toBeInTheDocument();
+    expect(screen.queryByText('30s ago (30s)')).not.toBeInTheDocument();
+    expect(screen.queryByText('STALE')).not.toBeInTheDocument();
+
+    rerender(<FreshnessChips telemetryHealth={MOCK_AMBER_STALE.telemetry_health} />);
+    expect(screen.getByText('STALE')).toBeInTheDocument();
+
+    render(<EvidenceList evidence={['luggage_elderly profile requires 18 min buffer.']} />);
+    expect(screen.getByText(/Luggage \/ Elderly profile requires 18 min buffer/i)).toBeInTheDocument();
   });
 });

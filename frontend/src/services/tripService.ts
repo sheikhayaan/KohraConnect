@@ -17,6 +17,17 @@ export function isMockMode(): boolean {
   return getApiBaseUrl().length === 0;
 }
 
+export function isLocalApiMode(): boolean {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) return false;
+  try {
+    const { hostname } = new URL(baseUrl);
+    return hostname === 'localhost' || hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
 function parseTripResponseOrThrow(raw: unknown): TripResponse {
   const result = TripResponseSchema.safeParse(raw);
   if (!result.success) {

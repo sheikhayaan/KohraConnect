@@ -1,4 +1,4 @@
-import { isMockMode } from '../../services/tripService';
+import { isLocalApiMode, isMockMode } from '../../services/tripService';
 
 interface TopBarProps {
   hasActiveTrip: boolean;
@@ -7,6 +7,13 @@ interface TopBarProps {
 
 export function TopBar({ hasActiveTrip, onNewJourney }: TopBarProps) {
   const mockMode = isMockMode();
+  const localApiMode = isLocalApiMode();
+  const envLabel = mockMode
+    ? 'Mock mode'
+    : localApiMode
+      ? 'Local E2E Mode'
+      : 'Live AWS ap-south-1';
+  const dotClass = mockMode ? 'bg-amber-400' : localApiMode ? 'bg-sky-400' : 'bg-emerald-400';
 
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[#0b0f14]/80 backdrop-blur-md">
@@ -40,13 +47,8 @@ export function TopBar({ hasActiveTrip, onNewJourney }: TopBarProps) {
           </span>
 
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                mockMode ? 'bg-amber-400' : 'bg-emerald-400'
-              }`}
-              aria-hidden="true"
-            />
-            {mockMode ? 'Mock mode' : 'Live AWS ap-south-1'}
+            <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />
+            {envLabel}
           </span>
         </div>
 

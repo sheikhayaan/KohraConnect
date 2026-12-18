@@ -132,16 +132,16 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
 
         <div className="flex items-baseline justify-between gap-2 font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
           <span>
-            <strong className="text-[var(--ink-primary)]">{leg1Code}</strong>{' '}
-            {tripContext ? 'Dep' : 'Leg 1'}
+            <strong className="text-[var(--ink-primary)]">{leg1Code}</strong> Origin
           </span>
           <span className="text-center">
             <strong className="text-[var(--ink-primary)]">{transferCode}</strong>{' '}
-            {tripContext ? `Arr ${formatIstTime(tripContext.leg1.scheduled_arrival_ist)}` : 'Transfer'}
+            {tripContext
+              ? `Arr ${formatIstTime(tripContext.leg1.scheduled_arrival_ist)} · Dep ${formatIstTime(tripContext.leg2.scheduled_departure_ist)}`
+              : 'Transfer'}
           </span>
           <span className="text-right">
-            <strong className="text-[var(--ink-primary)]">{leg2Code}</strong>{' '}
-            {tripContext ? `Leg 2 Dep ${formatIstTime(tripContext.leg2.scheduled_departure_ist)}` : 'Dest'}
+            <strong className="text-[var(--ink-primary)]">{leg2Code}</strong> Destination
           </span>
         </div>
       </div>

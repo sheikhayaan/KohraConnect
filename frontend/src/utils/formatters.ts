@@ -1,6 +1,8 @@
 import type { AlertChannelType } from '../types/contracts';
 
 export function formatPercent(prob: number): string {
+  if (prob >= 0.995) return '99%';
+  if (prob <= 0.005) return '1%';
   return `${Math.round(prob * 100)}%`;
 }
 

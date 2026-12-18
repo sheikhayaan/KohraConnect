@@ -145,20 +145,20 @@
   animation: stale-pulse-dot 1.3s ease-in-out infinite;
 }
 
-/* Corridor Transit Line Progress Dot */
+/* Corridor Transit Line Progress Dot (clamped strictly inside NDLS -> CNB nodes) */
 @keyframes corridor-glide {
   0% {
-    left: 2%;
+    left: 4%;
     opacity: 0;
   }
-  8% {
+  10% {
     opacity: 1;
   }
-  92% {
+  90% {
     opacity: 1;
   }
   100% {
-    left: 98%;
+    left: 48%;
     opacity: 0;
   }
 }

@@ -1,3 +1,13 @@
+const PROFILE_LABELS: ReadonlyArray<[RegExp, string]> = [
+  [/\bsolo_light\b/g, 'Solo / Light Bag'],
+  [/\bluggage_elderly\b/g, 'Luggage / Elderly'],
+  [/\bterminal_change\b/g, 'Terminal Change'],
+];
+
+function formatEvidenceText(text: string): string {
+  return PROFILE_LABELS.reduce((acc, [pattern, label]) => acc.replace(pattern, label), text);
+}
+
 export function EvidenceList({ evidence }: { evidence: string[] }) {
   return (
     <section aria-labelledby="evidence-heading" className="ruled-section space-y-2.5">
@@ -10,7 +20,7 @@ export function EvidenceList({ evidence }: { evidence: string[] }) {
             key={`${item}-${idx}`}
             className="py-2 text-xs leading-relaxed text-[var(--ink-secondary)]"
           >
-            {item}
+            {formatEvidenceText(item)}
           </li>
         ))}
       </ul>

@@ -495,3 +495,45 @@ def test_all_eleven_curated_corridors_and_hub_backups() -> None:
         assert out["risk"]["band"] == "RED"
         assert len(out["backup_routes"]) >= 1
         assert all(r["verified_margin_min"] >= 0 for r in out["backup_routes"])
+
+
+def test_probability_non_saturation_and_tight_layover_sensitivity() -> None:
+    baseline_detail = {
+        "trip_id": "trip_sat",
+        "trace_id": "req_sat",
+        "fog_visibility_m": 900,
+        "leg1_delay_min": 0,
+        "train_ping_age_sec": 30,
+        "upstream_status": "HEALTHY",
+        "replay_duplicate": False,
+    }
+    # Standard 45m layover never returns literal 1.0
+    base_out = evaluate_trip(_demo_trip_config(), baseline_detail, "2026-12-18T19:45:00+05:30")
+    assert 0.01 <= base_out["risk"]["survival_probability"] <= 0.99
+    assert base_out["risk"]["band"] == "GREEN"
+
+    # Tight 15m layover drops sharply into RED
+    tight_cfg = _demo_trip_config(leg2_departure_ist="2026-12-18T21:45:00+05:30")
+    tight_out = evaluate_trip(tight_cfg, baseline_detail, "2026-12-18T19:45:00+05:30")
+    assert tight_out["risk"]["survival_probability"] < 0.60
+    assert tight_out["risk"]["band"] == "RED"
+
+    # terminal_change (32m buffer) on 35m layover drops out of GREEN
+    term_cfg = _demo_trip_config(
+        transfer_profile="terminal_change",
+        leg2_departure_ist="2026-12-18T22:05:00+05:30",
+    )
+    term_out = evaluate_trip(term_cfg, baseline_detail, "2026-12-18T19:45:00+05:30")
+    assert term_out["risk"]["survival_probability"] < 0.70
+    assert term_out["risk"]["band"] in {"AMBER", "RED"}
+
+    # Extreme 720m delay never returns literal 0.0
+    extreme_detail = {
+        **baseline_detail,
+        "fog_visibility_m": 0,
+        "leg1_delay_min": 720,
+        "train_ping_age_sec": 3600,
+        "upstream_status": "DEGRADED_STALE",
+    }
+    ext_out = evaluate_trip(_demo_trip_config(), extreme_detail, "2026-12-18T19:45:00+05:30")
+    assert ext_out["risk"]["survival_probability"] == 0.01

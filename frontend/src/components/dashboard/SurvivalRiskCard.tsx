@@ -73,10 +73,10 @@ function composePlainSummary(
 
 export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
   const { risk, telemetry_health } = trip;
-  const probPct = Math.round(risk.survival_probability * 100);
+  const probPct = Math.max(1, Math.min(99, Math.round(risk.survival_probability * 100)));
   const marginPct = Math.round(risk.confidence_margin * 100);
-  const lowPct = Math.max(0, probPct - marginPct);
-  const highPct = Math.min(100, probPct + marginPct);
+  const lowPct = Math.max(1, probPct - marginPct);
+  const highPct = Math.min(99, probPct + marginPct);
   const haloSpan = Math.max(2, highPct - lowPct);
   const alertPct = Math.round(risk.alert_threshold * 100);
   const resetPct = Math.round(risk.hysteresis_reset_threshold * 100);

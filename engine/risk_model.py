@@ -170,7 +170,7 @@ def compute_risk_and_evidence(
 
     z = (slack_min - mu_post) / sigma_total
     raw_prob = normal_cdf(z)
-    survival_probability = round(min(1.0, max(0.0, raw_prob)), 2)
+    survival_probability = round(min(0.99, max(0.01, raw_prob)), 2)
 
     p_hi = normal_cdf((slack_min - mu_post + 0.5 * sigma_post) / sigma_total)
     p_lo = normal_cdf((slack_min - mu_post - 0.5 * sigma_post) / sigma_total)
