@@ -1,0 +1,48 @@
+:root {
+  /* Typography */
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Type Scale */
+  --text-hero-num: 3.25rem;
+  --text-section: 0.9375rem;
+  --text-body: 0.875rem;
+  --text-caption: 0.75rem;
+  --text-micro: 0.6875rem;
+
+  /* Core Surfaces (Paper & Ink) */
+  --bg-canvas: #f4f2ec;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eae7df;
+
+  /* Structural Rules */
+  --border-hairline: #d4d0c7;
+  --border-strong: #9f9a8e;
+
+  /* Typography Ink (WCAG 2.2 AA verified on #F4F2EC, #D6DADE, and #FFFFFF) */
+  --ink-primary: #14202c;
+  --ink-secondary: #3c4650;
+  --ink-muted: #4f5963;
+
+  /* Band Semantic Tokens (State Only) */
+  --risk-green: #2f7359;
+  --risk-green-bg: #e7f2ed;
+  --risk-green-ink: #1e4f3c;
+  --risk-green-border: #b3d4c5;
+
+  --risk-amber: #b37428;
+  --risk-amber-bg: #faf1e1;
+  --risk-amber-ink: #734610;
+  --risk-amber-border: #e0c296;
+
+  --risk-red: #b64642;
+  --risk-red-bg: #fbeceb;
+  --risk-red-ink: #842622;
+  --risk-red-border: #dfb3b0;
+
+  /* Single Radius & Spacing Scale */
+  --radius-control: 2px;
+  --radius-panel: 4px;
+  --space-section: 1.25rem;
+  --space-panel: 1.25rem;
+}

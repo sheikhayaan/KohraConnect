@@ -1,0 +1,79 @@
+import {
+  TripResponseSchema,
+  type SimulateResponse,
+  type SimulatorScenario,
+  type TripRequest,
+  type TripResponse,
+} from '../types/contracts';
+import { mockTripService } from '../mocks/mockService';
+import { ApiClientError, requestJson } from './apiClient';
+import { validateTripRequestStrict } from '../utils/validation';
+
+export function getApiBaseUrl(): string {
+  return (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
+}
+
+export function isMockMode(): boolean {
+  return getApiBaseUrl().length === 0;
+}
+
+function parseTripResponseOrThrow(raw: unknown): TripResponse {
+  const result = TripResponseSchema.safeParse(raw);
+  if (!result.success) {
+    throw new ApiClientError('Received response did not match frozen TripResponse contract.', {
+      status: 502,
+      details: result.error.issues.map((issue) => `${issue.path.join('.') || '$'}: ${issue.message}`),
+    });
+  }
+  return result.data;
+}
+
+export const tripService = {
+  async createTrip(payload: TripRequest): Promise<TripResponse> {
+    const valid = validateTripRequestStrict(payload);
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      return mockTripService.createTrip(valid);
+    }
+    const raw = await requestJson<unknown>(baseUrl, '/trips', {
+      method: 'POST',
+      body: JSON.stringify(valid),
+      timeoutMs: 10000,
+    });
+    return parseTripResponseOrThrow(raw);
+  },
+
+  async getTrip(tripId: string): Promise<TripResponse> {
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      return mockTripService.getTrip(tripId);
+    }
+    const raw = await requestJson<unknown>(baseUrl, `/trips/${encodeURIComponent(tripId)}`, {
+      method: 'GET',
+      timeoutMs: 8000,
+    });
+    return parseTripResponseOrThrow(raw);
+  },
+
+  async simulateScenario(
+    tripId: string,
+    scenario: SimulatorScenario,
+    useLiveWeather = false,
+  ): Promise<{ accepted: SimulateResponse; immediateMockState?: TripResponse }> {
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      const { accepted, nextState } = await mockTripService.simulateScenario(tripId, scenario);
+      return { accepted, immediateMockState: nextState };
+    }
+    const accepted = await requestJson<SimulateResponse>(
+      baseUrl,
+      `/trips/${encodeURIComponent(tripId)}/simulate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ scenario, use_live_weather: useLiveWeather }),
+        timeoutMs: 10000,
+      },
+    );
+    return { accepted };
+  },
+};
