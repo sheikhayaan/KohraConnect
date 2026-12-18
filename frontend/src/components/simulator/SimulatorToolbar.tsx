@@ -69,12 +69,10 @@ export function SimulatorToolbar({
   }, []);
 
   useEffect(() => {
-    if (latestTraceId && latestTraceId !== prevTraceRef.current) {
+    if (!mockMode && !isSimulating && latestTraceId && latestTraceId !== prevTraceRef.current) {
       prevTraceRef.current = latestTraceId;
-      if (!mockMode && !isSimulating) {
-        setPipelineStep(4);
-        setPipelineRunning(false);
-      }
+      setPipelineStep(4);
+      setPipelineRunning(false);
     }
   }, [latestTraceId, mockMode, isSimulating]);
 

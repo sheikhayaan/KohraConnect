@@ -242,7 +242,7 @@ export const TRANSFER_PROFILE_META: Record<
   },
   terminal_change: {
     label: 'Terminal Change',
-    bufferMin: 28,
-    description: '28 min cross-terminal transfer buffer',
+    bufferMin: 32,
+    description: '32 min cross-terminal transfer buffer',
   },
 };
