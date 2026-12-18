@@ -2,8 +2,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import App from '../App';
+import { AlertStatePanel } from '../components/alerts/AlertStatePanel';
 import { BackupRoutesPanel } from '../components/recovery/BackupRoutesPanel';
-import { MOCK_RED_ALERT } from '../mocks/mockResponses';
+import { MOCK_GREEN, MOCK_RED_ALERT } from '../mocks/mockResponses';
 import { resetMockStore } from '../mocks/mockService';
 
 describe('KohraConnect Single-Screen Dashboard Flow', () => {
@@ -92,8 +93,60 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
     });
 
     expect(
-      screen.getByText(/AWS SNS confirmation link in their inbox/i),
+      screen.getByText(/one-time AWS SNS confirmation link automatically on creation/i),
     ).toBeInTheDocument();
+  });
+
+  it('updates both legs cleanly when clicking the 4 transfer hub shortcuts (CNB, BSB, LKO, PRYJ)', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const leg1Dest = screen.getByLabelText(/Transfer station$/i, {
+      selector: '#leg1_destination',
+    }) as HTMLInputElement;
+    const leg2Orig = screen.getByLabelText(/Transfer station \(synced\)/i, {
+      selector: '#leg2_origin',
+    }) as HTMLInputElement;
+    const leg2Dest = screen.getByLabelText(/^Destination$/i, {
+      selector: '#leg2_destination',
+    }) as HTMLInputElement;
+
+    await user.click(screen.getByRole('button', { name: 'BSB' }));
+    expect(leg1Dest.value).toBe('BSB');
+    expect(leg2Orig.value).toBe('BSB');
+    expect(leg2Dest.value).toBe('PNBE');
+
+    await user.click(screen.getByRole('button', { name: 'LKO' }));
+    expect(leg1Dest.value).toBe('LKO');
+    expect(leg2Orig.value).toBe('LKO');
+    expect(leg2Dest.value).toBe('BSB');
+
+    await user.click(screen.getByRole('button', { name: 'PRYJ' }));
+    expect(leg1Dest.value).toBe('PRYJ');
+    expect(leg2Orig.value).toBe('PRYJ');
+    expect(leg2Dest.value).toBe('BSB');
+
+    await user.click(screen.getByRole('button', { name: 'CNB' }));
+    expect(leg1Dest.value).toBe('CNB');
+    expect(leg2Orig.value).toBe('CNB');
+    expect(leg2Dest.value).toBe('BSB');
+  });
+
+  it('shows AlertStatePanel subscription status hint derived from audit_timeline', () => {
+    const tripWithSnsHint = {
+      ...MOCK_GREEN,
+      audit_timeline: [
+        {
+          ...MOCK_GREEN.audit_timeline[0]!,
+          detail:
+            'Trip registered; initial baseline evaluation completed. SNS confirmation email sent — click the link from AWS Notifications to activate alerts.',
+        },
+      ],
+    };
+    render(<AlertStatePanel trip={tripWithSnsHint} tripContext={null} />);
+    expect(screen.getByTestId('sns-subscription-hint')).toHaveTextContent(
+      /SNS confirmation email sent/i,
+    );
   });
 
   it('shows honest empty-corridor message and signed negative margin on non-GREEN trips without backups', () => {

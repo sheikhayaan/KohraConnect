@@ -20,9 +20,9 @@ const BAND_ACCENT: Record<RiskBand, string> = {
 };
 
 const BAND_TINT: Record<RiskBand, string> = {
-  GREEN: 'bg-[var(--risk-green)]/18 border-[var(--risk-green)]',
-  AMBER: 'bg-[var(--risk-amber)]/22 border-[var(--risk-amber)]',
-  RED: 'bg-[var(--risk-red)]/22 border-[var(--risk-red)]',
+  GREEN: 'bg-[var(--risk-green)]/25 border-[var(--risk-green)]',
+  AMBER: 'bg-[var(--risk-amber)]/28 border-[var(--risk-amber)]',
+  RED: 'bg-[var(--risk-red)]/28 border-[var(--risk-red)]',
 };
 
 const BAND_STROKE: Record<RiskBand, string> = {
@@ -32,9 +32,9 @@ const BAND_STROKE: Record<RiskBand, string> = {
 };
 
 const BAND_TOP_RULE: Record<RiskBand, string> = {
-  GREEN: 'border-t-2 border-t-[var(--risk-green)]',
-  AMBER: 'border-t-2 border-t-[var(--risk-amber)]',
-  RED: 'border-t-2 border-t-[var(--risk-red)]',
+  GREEN: 'border-t-2 border-t-[var(--risk-green)] shadow-[0_-4px_24px_-8px_var(--risk-green-glow)]',
+  AMBER: 'border-t-2 border-t-[var(--risk-amber)] shadow-[0_-4px_24px_-8px_var(--risk-amber-glow)]',
+  RED: 'border-t-2 border-t-[var(--risk-red)] shadow-[0_-4px_24px_-8px_var(--risk-red-glow)]',
 };
 
 function telemetryQualifier(status: TelemetryStatus): string {
@@ -104,14 +104,14 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
               role="img"
               aria-label={`Connection survival ${probPct}% plus or minus ${marginPct}%`}
             >
-              {/* Track background */}
+              {/* Dark track background */}
               <path
                 d={arcPath}
                 pathLength={100}
                 fill="none"
-                stroke="var(--bg-subtle)"
+                stroke="rgba(148, 163, 184, 0.16)"
                 strokeWidth={9}
-                strokeLinecap="butt"
+                strokeLinecap="round"
               />
 
               {/* Translucent Uncertainty Halo (±confidence_margin) */}
@@ -120,8 +120,8 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
                 pathLength={100}
                 fill="none"
                 stroke={strokeColor}
-                strokeOpacity={isWidened ? 0.3 : 0.2}
-                strokeWidth={isWidened ? 20 : 15}
+                strokeOpacity={isWidened ? 0.36 : 0.22}
+                strokeWidth={isWidened ? 22 : 16}
                 strokeLinecap="butt"
                 strokeDasharray={`${haloSpan} 200`}
                 strokeDashoffset={-lowPct}
@@ -139,7 +139,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
                 fill="none"
                 stroke={strokeColor}
                 strokeWidth={8}
-                strokeLinecap="butt"
+                strokeLinecap="round"
                 strokeDasharray={`${probPct} 200`}
                 strokeDashoffset={0}
                 style={{
@@ -154,7 +154,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
                 y1={alertInner.y}
                 x2={alertOuter.x}
                 y2={alertOuter.y}
-                stroke="var(--ink-primary)"
+                stroke="#f8fafc"
                 strokeWidth={2}
               />
 
@@ -163,7 +163,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
                 cx={probDot.x}
                 cy={probDot.y}
                 r={4.5}
-                fill="#ffffff"
+                fill="#0f151d"
                 stroke={strokeColor}
                 strokeWidth={2.5}
                 style={{
@@ -174,7 +174,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
             </svg>
 
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-end pb-1.5">
-              <span className="text-[40px] leading-none font-bold tracking-tight text-[var(--ink-primary)] tabular-nums">
+              <span className="text-[40px] leading-none font-bold tracking-tight text-white tabular-nums">
                 {formatPercent(risk.survival_probability)}
               </span>
               <span className="mt-1 font-mono text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
@@ -183,7 +183,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
             </div>
           </div>
 
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1">
             <p id="survival-risk-heading" className="eyebrow">
               Connection survival
             </p>
@@ -200,7 +200,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
         </div>
 
         {/* Band Badge & Net Margin */}
-        <div className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
+        <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
           <RiskBandBadge band={risk.band} size="lg" />
           <p className="font-mono text-xs text-[var(--ink-secondary)] tabular-nums">
             Net margin{' '}
@@ -219,7 +219,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
 
       {/* Linear Uncertainty & Hysteresis Threshold Scale */}
       <div className="mt-5 border-t border-[var(--border-hairline)] pt-4">
-        <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--ink-secondary)] tabular-nums">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)] tabular-nums">
           <span>
             Confidence range:{' '}
             <strong className="font-mono text-[var(--ink-primary)]">
@@ -232,7 +232,7 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
         </div>
 
         <div
-          className="relative h-4 w-full rounded-[var(--radius-control)] bg-[var(--bg-subtle)]"
+          className="relative h-4 w-full overflow-hidden rounded-[var(--radius-control)] bg-slate-900/90 ring-1 ring-white/10"
           role="img"
           aria-label={`Survival probability ${probPct}% plus or minus ${marginPct}%. Alert threshold ${alertPct}%, reset ${resetPct}%.`}
         >
@@ -253,14 +253,14 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
 
           {/* Alert threshold marker */}
           <div
-            className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink-primary)]"
+            className="absolute top-0 bottom-0 w-0.5 bg-white"
             style={{ left: `${alertPct}%` }}
             title={`Alert trigger: ${alertPct}%`}
           />
 
           {/* Hysteresis reset marker */}
           <div
-            className="absolute top-0 bottom-0 w-0.5 border-l border-dashed border-[var(--ink-secondary)]"
+            className="absolute top-0 bottom-0 w-0.5 border-l border-dashed border-sky-300"
             style={{ left: `${resetPct}%` }}
             title={`Reset threshold: ${resetPct}%`}
           />

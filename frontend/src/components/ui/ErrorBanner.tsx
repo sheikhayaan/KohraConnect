@@ -20,7 +20,7 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className="rounded-[var(--radius-panel)] border border-[var(--risk-red-border)] bg-[var(--risk-red-bg)] px-4 py-3 text-sm text-[var(--risk-red-ink)]"
+      className="rounded-[var(--radius-panel)] border border-[var(--risk-red-border)] bg-[var(--risk-red-bg)] px-4 py-3 text-sm text-[var(--risk-red-ink)] backdrop-blur-md"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
@@ -47,7 +47,7 @@ export function ErrorBanner({
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--risk-red-border)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--risk-red-ink)] hover:bg-[#fff7f6]"
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--risk-red-border)] bg-rose-950/50 px-2.5 py-1 text-xs font-medium text-[var(--risk-red-ink)] hover:bg-rose-900/60"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Retry

@@ -23,7 +23,7 @@ export function MobileSectionTabs({
   return (
     <nav
       aria-label="Dashboard sections"
-      className="flex gap-4 overflow-x-auto border-b border-[var(--border-hairline)] md:hidden"
+      className="flex gap-2 overflow-x-auto border-b border-[var(--border-hairline)] pb-2 md:hidden"
     >
       {tabs.map((tab) => {
         const selected = activeTab === tab.id;
@@ -33,10 +33,10 @@ export function MobileSectionTabs({
             type="button"
             aria-pressed={selected}
             onClick={() => onSelectTab(tab.id)}
-            className={`shrink-0 border-b-2 pb-2 text-xs font-medium transition-colors tabular-nums ${
+            className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors tabular-nums ${
               selected
-                ? 'border-[var(--ink-primary)] font-semibold text-[var(--ink-primary)]'
-                : 'border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                ? 'border-sky-400/50 bg-sky-500/20 font-semibold text-sky-100'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
             {tab.label}

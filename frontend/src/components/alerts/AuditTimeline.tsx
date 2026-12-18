@@ -9,11 +9,15 @@ interface AuditTimelineProps {
   traceMap?: Record<string, string>;
 }
 
-const EVENT_TEXT_TONE: Record<AuditEventType, string> = {
-  EVALUATED: 'text-[var(--ink-primary)]',
-  DEGRADED_DETECTED: 'text-[var(--risk-amber-ink)]',
-  ALERT_DISPATCHED: 'text-[var(--risk-red-ink)]',
-  DUPLICATE_SUPPRESSED: 'text-[var(--risk-green-ink)]',
+const EVENT_PILL_STYLE: Record<AuditEventType, string> = {
+  EVALUATED:
+    'border-[var(--risk-green-border)] bg-[var(--risk-green-bg)] text-[var(--risk-green-ink)]',
+  DEGRADED_DETECTED:
+    'border-[var(--risk-amber-border)] bg-[var(--risk-amber-bg)] text-[var(--risk-amber-ink)]',
+  ALERT_DISPATCHED:
+    'border-[var(--risk-red-border)] bg-[var(--risk-red-bg)] text-[var(--risk-red-ink)]',
+  DUPLICATE_SUPPRESSED:
+    'border-[var(--risk-amber-border)] bg-[var(--risk-amber-bg)] text-[var(--risk-amber-ink)]',
 };
 
 const BAND_TEXT_TONE: Record<RiskBand, string> = {
@@ -48,7 +52,7 @@ export function AuditTimeline({
         </span>
       </div>
 
-      <ol className="divide-y divide-[var(--border-hairline)] border-y border-[var(--border-hairline)]">
+      <ol className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
         {timeline.map((row, idx) => {
           const rowKey = `${buildAuditRowKey(row)}-${idx}`;
           const isLatest = idx === timeline.length - 1;
@@ -59,20 +63,18 @@ export function AuditTimeline({
           return (
             <li
               key={rowKey}
-              className="animate-timeline-entry py-2 text-xs"
+              className="animate-timeline-entry py-2.5 text-xs"
               style={{ animationDelay: `${Math.min(idx, 5) * 40}ms` }}
             >
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums">
-                <div className="flex flex-wrap items-baseline gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono text-[11px] tabular-nums">
+                <div className="flex flex-wrap items-center gap-2">
                   <time className="text-[var(--ink-muted)]">
                     {formatIstTimeWithSeconds(row.timestamp_ist)}
                   </time>
-                  <span className="text-[var(--border-strong)]" aria-hidden="true">
-                    |
-                  </span>
-                  <span className={`font-semibold ${EVENT_TEXT_TONE[row.event]}`}>{row.event}</span>
-                  <span className="text-[var(--border-strong)]" aria-hidden="true">
-                    |
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${EVENT_PILL_STYLE[row.event]}`}
+                  >
+                    {row.event}
                   </span>
                   <span className={`font-semibold ${BAND_TEXT_TONE[row.band]}`}>
                     {row.band} {formatPercent(row.prob)}
@@ -84,7 +86,7 @@ export function AuditTimeline({
                     type="button"
                     aria-expanded={isExpanded}
                     onClick={() => toggleExpand(rowKey)}
-                    className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[var(--ink-secondary)] underline decoration-[var(--border-hairline)] underline-offset-2 hover:text-[var(--ink-primary)]"
+                    className="inline-flex cursor-pointer items-center gap-0.5 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-input)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
                   >
                     <span>trace_id: {correlatedTraceId}</span>
                     {isExpanded ? (
@@ -96,12 +98,12 @@ export function AuditTimeline({
                 )}
               </div>
 
-              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-secondary)]">
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--ink-secondary)]">
                 {row.detail}
               </p>
 
               {correlatedTraceId && isExpanded && (
-                <div className="mt-1.5 border-l-2 border-[var(--border-strong)] pl-2.5 font-mono text-[10px] text-[var(--ink-secondary)] tabular-nums">
+                <div className="mt-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] border-l-2 border-l-sky-400 bg-slate-950/60 px-2.5 py-1.5 font-mono text-[10px] text-[var(--ink-secondary)] tabular-nums">
                   <div>trace_id: {correlatedTraceId}</div>
                   <div>timestamp_ist: {row.timestamp_ist}</div>
                   <div>

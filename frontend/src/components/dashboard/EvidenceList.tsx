@@ -1,6 +1,6 @@
 export function EvidenceList({ evidence }: { evidence: string[] }) {
   return (
-    <section aria-labelledby="evidence-heading" className="ruled-section space-y-2">
+    <section aria-labelledby="evidence-heading" className="ruled-section space-y-2.5">
       <h2 id="evidence-heading" className="section-heading">
         Why this score
       </h2>

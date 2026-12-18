@@ -12,8 +12,7 @@ interface ConnectionTimelineProps {
 }
 
 /**
- * Merged corridor transit line (NDLS -> CNB -> BSB) + live net-margin runway bar
- * in a single continuous ruled visualization.
+ * Animated corridor transit line + live net-margin runway bar inside a frosted glass panel.
  */
 export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProps) {
   const { risk, telemetry_health } = trip;
@@ -65,6 +64,12 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
       ? 'var(--risk-amber)'
       : 'var(--risk-green)';
 
+  const dotGlow = isDenseCrawl
+    ? '0 0 12px rgba(244, 63, 94, 0.9)'
+    : isFogCaution
+      ? '0 0 12px rgba(245, 158, 11, 0.9)'
+      : '0 0 12px rgba(16, 185, 129, 0.9)';
+
   return (
     <section aria-labelledby="timeline-heading" className="ruled-section space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -76,11 +81,11 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
         </span>
       </div>
 
-      {/* Continuous Corridor Line (stations on one line) */}
+      {/* Animated Corridor Transit Line */}
       <div
         data-testid="corridor-transit-line"
         data-glide-duration={glideDurationSec}
-        className="space-y-1"
+        className="space-y-1.5"
       >
         <div className="relative flex h-7 items-center">
           <svg
@@ -94,8 +99,8 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
               y1="14"
               x2="588"
               y2="14"
-              stroke="var(--border-strong)"
-              strokeWidth="1.5"
+              stroke="rgba(148, 163, 184, 0.3)"
+              strokeWidth="1.75"
               strokeDasharray="5 4"
             />
             <line
@@ -104,12 +109,12 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
               x2="300"
               y2="14"
               stroke={dotColor}
-              strokeWidth="2"
-              strokeOpacity="0.7"
+              strokeWidth="2.5"
+              strokeOpacity="0.75"
             />
-            <circle cx="12" cy="14" r="4" fill="#ffffff" stroke="var(--ink-primary)" strokeWidth="2" />
-            <circle cx="300" cy="14" r="5" fill="#ffffff" stroke={dotColor} strokeWidth="2.5" />
-            <circle cx="588" cy="14" r="4" fill="#ffffff" stroke="var(--ink-primary)" strokeWidth="2" />
+            <circle cx="12" cy="14" r="4.5" fill="#0f151d" stroke="#f1f5f9" strokeWidth="2" />
+            <circle cx="300" cy="14" r="5.5" fill="#0f151d" stroke={dotColor} strokeWidth="2.5" />
+            <circle cx="588" cy="14" r="4.5" fill="#0f151d" stroke="#f1f5f9" strokeWidth="2" />
           </svg>
 
           <span
@@ -119,21 +124,22 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
               width: '10px',
               height: '10px',
               backgroundColor: dotColor,
+              boxShadow: dotGlow,
               animationDuration: `${glideDurationSec}s`,
             }}
           />
         </div>
 
-        <div className="flex items-baseline justify-between font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
+        <div className="flex items-baseline justify-between gap-2 font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
           <span>
             <strong className="text-[var(--ink-primary)]">{leg1Code}</strong>{' '}
-            {tripContext ? `Dep` : 'Leg 1'}
+            {tripContext ? 'Dep' : 'Leg 1'}
           </span>
-          <span>
+          <span className="text-center">
             <strong className="text-[var(--ink-primary)]">{transferCode}</strong>{' '}
             {tripContext ? `Arr ${formatIstTime(tripContext.leg1.scheduled_arrival_ist)}` : 'Transfer'}
           </span>
-          <span>
+          <span className="text-right">
             <strong className="text-[var(--ink-primary)]">{leg2Code}</strong>{' '}
             {tripContext ? `Leg 2 Dep ${formatIstTime(tripContext.leg2.scheduled_departure_ist)}` : 'Dest'}
           </span>
@@ -159,58 +165,61 @@ export function ConnectionTimeline({ trip, tripContext }: ConnectionTimelineProp
         </div>
 
         <div
-          className={`relative h-7 w-full overflow-hidden rounded-[var(--radius-control)] border bg-[var(--bg-surface)] ${
+          className={`relative h-7 w-full overflow-hidden rounded-[var(--radius-control)] border bg-slate-950/75 ${
             isNegativeMargin ? 'border-[var(--risk-red)]' : 'border-[var(--border-hairline)]'
           }`}
         >
           {/* Predicted Leg 1 Delay */}
-          <div
-            className={`absolute top-0 bottom-0 left-0 flex items-center justify-center overflow-hidden px-1 font-mono text-[10px] font-semibold whitespace-nowrap text-white transition-all duration-500 tabular-nums ${
-              risk.predicted_leg1_delay_min > 0
-                ? isNegativeMargin
-                  ? 'bg-[var(--risk-red)]'
-                  : 'bg-[var(--risk-amber)]'
-                : 'bg-[var(--risk-green)]'
-            }`}
-            style={{ width: `${Math.max(delayPct, risk.predicted_leg1_delay_min > 0 ? 11 : 0)}%` }}
-            title={`Predicted Leg 1 Delay: ${risk.predicted_leg1_delay_min} min`}
-          >
-            {risk.predicted_leg1_delay_min > 0 &&
-              (delayPct >= 18
+          {risk.predicted_leg1_delay_min > 0 && (
+            <div
+              className={`absolute top-0 bottom-0 left-0 flex items-center justify-center overflow-hidden px-1 font-mono text-[10px] font-semibold whitespace-nowrap text-white transition-all duration-500 tabular-nums ${
+                isNegativeMargin ? 'bg-rose-500/85' : 'bg-amber-500/85 text-slate-950'
+              }`}
+              style={{ width: `${Math.max(delayPct, 4)}%` }}
+              title={`Predicted Leg 1 Delay: ${risk.predicted_leg1_delay_min} min`}
+            >
+              {delayPct >= 22
                 ? `+${risk.predicted_leg1_delay_min}m delay`
-                : `+${risk.predicted_leg1_delay_min}m`)}
-          </div>
+                : delayPct >= 11
+                  ? `+${risk.predicted_leg1_delay_min}m`
+                  : null}
+            </div>
+          )}
 
           {/* Transfer Buffer */}
           <div
-            className={`absolute top-0 bottom-0 flex items-center justify-center border-l border-white/70 font-mono text-[10px] font-semibold text-white transition-all duration-500 tabular-nums ${
-              isNegativeMargin ? 'bg-[#8f2e2a]' : 'bg-[var(--ink-primary)]'
+            className={`absolute top-0 bottom-0 flex items-center justify-center overflow-hidden border-l border-white/25 px-1 font-mono text-[10px] font-semibold whitespace-nowrap text-white transition-all duration-500 tabular-nums ${
+              isNegativeMargin ? 'bg-rose-900/90' : 'bg-slate-700/90'
             }`}
             style={{
               left: `${delayPct}%`,
-              width: `${Math.max(bufferPct, 12)}%`,
+              width: `${Math.max(bufferPct, 4)}%`,
             }}
             title={`Transfer Buffer: ${risk.estimated_transfer_buffer_min} min`}
           >
-            {risk.estimated_transfer_buffer_min}m buf
+            {bufferPct >= 16 ? `${risk.estimated_transfer_buffer_min}m buf` : null}
           </div>
 
           {/* Remaining Positive Runway */}
           {positiveMarginPct > 4 && (
             <div
-              className="absolute top-0 bottom-0 flex items-center justify-center border-l border-white/70 bg-[var(--risk-green-bg)] font-mono text-[10px] font-semibold text-[var(--risk-green-ink)] transition-all duration-500 tabular-nums"
+              className="absolute top-0 bottom-0 flex items-center justify-center overflow-hidden border-l border-white/20 bg-emerald-500/25 px-1 font-mono text-[10px] font-semibold whitespace-nowrap text-emerald-200 transition-all duration-500 tabular-nums"
               style={{
                 left: `${delayPct + bufferPct}%`,
                 width: `${positiveMarginPct}%`,
               }}
             >
-              +{risk.net_margin_min}m
+              {positiveMarginPct >= 14 ? `+${risk.net_margin_min}m` : null}
             </div>
           )}
 
           {/* Cutoff Marker (0m Margin Line) */}
           <div
-            className="absolute top-0 bottom-0 z-10 w-0.5 bg-[var(--ink-primary)]"
+            className={`absolute top-0 bottom-0 z-10 w-0.5 ${
+              isNegativeMargin
+                ? 'bg-[var(--risk-red)] shadow-[0_0_8px_rgba(244,63,94,0.9)]'
+                : 'bg-white'
+            }`}
             style={{ left: `${cutoffPct}%` }}
             title="Leg 2 Scheduled Departure (0m Margin)"
           />

@@ -14,7 +14,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 import engine
-from engine.config import select_fog_prior
+from engine.config import CURATED_CORRIDORS, select_fog_prior
 from engine.risk_engine import evaluate_trip
 from integration.engine_adapter import placeholder_evaluate_trip, resolve_engine_callable
 from integration.telemetry import build_scenario_event
@@ -454,3 +454,44 @@ def test_engine_uses_stdlib_only() -> None:
                 assert top in sys.stdlib_module_names or top in allowed_non_stdlib, (
                     f"Third-party import '{top}' found in {py_file.name}"
                 )
+
+
+def test_all_eleven_curated_corridors_and_hub_backups() -> None:
+    expected_corridors = {
+        ("CNB", "BSB"),
+        ("NDLS", "CNB"),
+        ("NDLS", "LKO"),
+        ("CNB", "PRYJ"),
+        ("BSB", "NDLS"),
+        ("BSB", "PNBE"),
+        ("LKO", "BSB"),
+        ("LKO", "NDLS"),
+        ("PRYJ", "BSB"),
+        ("PRYJ", "NDLS"),
+        ("CNB", "NDLS"),
+    }
+    assert set(CURATED_CORRIDORS.keys()) == expected_corridors
+    assert len(CURATED_CORRIDORS) == 11
+
+    red_detail = build_scenario_event(
+        trip_id="trip_hubs", trace_id="sim_hubs", scenario="dense_fog_crisis"
+    )["Detail"]
+
+    hub_cases = [
+        ("CNB", "BSB", "12560", "2026-12-18T21:30:00+05:30", "2026-12-18T22:15:00+05:30"),
+        ("BSB", "PNBE", "13238", "2026-12-18T21:30:00+05:30", "2026-12-18T22:15:00+05:30"),
+        ("LKO", "BSB", "14204", "2026-12-18T17:00:00+05:30", "2026-12-18T17:45:00+05:30"),
+        ("PRYJ", "BSB", "15003", "2026-12-18T21:30:00+05:30", "2026-12-18T22:15:00+05:30"),
+    ]
+    for hub, dest, leg2_train, leg1_arr, leg2_dep in hub_cases:
+        cfg = _demo_trip_config(
+            leg2_origin=hub,
+            leg2_destination=dest,
+            leg2_train_no=leg2_train,
+            leg1_arrival_ist=leg1_arr,
+            leg2_departure_ist=leg2_dep,
+        )
+        out = evaluate_trip(cfg, red_detail, "2026-12-18T19:45:00+05:30")
+        assert out["risk"]["band"] == "RED"
+        assert len(out["backup_routes"]) >= 1
+        assert all(r["verified_margin_min"] >= 0 for r in out["backup_routes"])

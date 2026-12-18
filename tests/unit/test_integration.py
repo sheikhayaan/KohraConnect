@@ -8,6 +8,7 @@ import json
 import logging
 import urllib.error
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,7 +17,12 @@ from integration import api_handler, evaluator_handler
 from integration.config import IntegrationConfig, load_config
 from integration.engine_adapter import evaluate_trip
 from integration.logging_utils import StructuredLogger, redact_destination, sanitize_for_log
-from integration.notifier import AlertNotifier
+from integration.notifier import (
+    AlertNotifier,
+    destination_hash,
+    ensure_trip_subscription,
+    should_skip_subscription,
+)
 from integration.repository import InMemoryDynamoDBClient, TripRepository
 from integration.telemetry import (
     WeatherReading,
@@ -614,3 +620,204 @@ def test_cors_and_security_headers() -> None:
         eb_envelope, config=cfg, repository=repo, sns_client=_FakeSNSClient(), logger=logger
     )
     validate_trip_response(out)
+
+
+# ---------------------------------------------------------------------------
+# 7. SNS Auto-Subscribe, FilterPolicy Isolation & SAM IAM Wiring
+# ---------------------------------------------------------------------------
+
+
+class _FakeSubscribingSNSClient(_FakeSNSClient):
+    def __init__(
+        self,
+        pages: list[dict[str, Any]] | None = None,
+        *,
+        fail_subscribe: bool = False,
+    ) -> None:
+        super().__init__()
+        self.pages = pages or [{"Subscriptions": []}]
+        self.fail_subscribe = fail_subscribe
+        self.list_calls: list[dict[str, Any]] = []
+        self.subscribe_calls: list[dict[str, Any]] = []
+
+    def list_subscriptions_by_topic(self, **kwargs: Any) -> dict[str, Any]:
+        self.list_calls.append(kwargs)
+        token = kwargs.get("NextToken")
+        if token is None:
+            return self.pages[0]
+        idx = int(token.split("_")[-1])
+        return self.pages[idx]
+
+    def subscribe(self, **kwargs: Any) -> dict[str, Any]:
+        self.subscribe_calls.append(kwargs)
+        if self.fail_subscribe:
+            raise RuntimeError("SNS subscribe throttled")
+        return {"SubscriptionArn": "PendingConfirmation"}
+
+
+def test_sns_auto_subscribe_isolation_and_deduplication() -> None:
+    cfg = _test_config()
+    logger, stream = _capture_logger()
+    real_email = "Traveler.One@indianrail-alerts.co.in"
+    expected_hash = destination_hash("email", real_email)
+
+    # 1. New real email calls sns.subscribe with FilterPolicy containing destination_hash (no raw email)
+    sns_new = _FakeSubscribingSNSClient()
+    status_new = ensure_trip_subscription(
+        "email", real_email, config=cfg, sns_client=sns_new, logger=logger, trace_id="req_sub1"
+    )
+    assert status_new == "confirmation_sent"
+    assert len(sns_new.subscribe_calls) == 1
+    sub_call = sns_new.subscribe_calls[0]
+    assert sub_call["Protocol"] == "email"
+    assert sub_call["Endpoint"] == real_email
+    filter_policy = json.loads(sub_call["Attributes"]["FilterPolicy"])
+    assert filter_policy == {"destination_hash": [expected_hash]}
+    assert real_email not in sub_call["Attributes"]["FilterPolicy"]
+    assert real_email not in stream.getvalue()
+
+    # 2. Already confirmed email does NOT call sns.subscribe again
+    sns_confirmed = _FakeSubscribingSNSClient(
+        pages=[
+            {
+                "Subscriptions": [
+                    {
+                        "Protocol": "email",
+                        "Endpoint": real_email.lower(),
+                        "SubscriptionArn": "test-sub-arn-confirmed",
+                    }
+                ]
+            }
+        ]
+    )
+    assert (
+        ensure_trip_subscription(
+            "email", real_email, config=cfg, sns_client=sns_confirmed, logger=logger
+        )
+        == "already_confirmed"
+    )
+    assert sns_confirmed.subscribe_calls == []
+
+    # 3. Already PendingConfirmation across paginated list_subscriptions_by_topic does NOT re-subscribe
+    sns_paginated = _FakeSubscribingSNSClient(
+        pages=[
+            {
+                "Subscriptions": [
+                    {
+                        "Protocol": "email",
+                        "Endpoint": "someone.else@indianrail-alerts.co.in",
+                        "SubscriptionArn": "test-other-arn",
+                    }
+                ],
+                "NextToken": "page_1",
+            },
+            {
+                "Subscriptions": [
+                    {
+                        "Protocol": "email",
+                        "Endpoint": real_email.strip().lower(),
+                        "SubscriptionArn": "PendingConfirmation",
+                    }
+                ]
+            },
+        ]
+    )
+    assert (
+        ensure_trip_subscription(
+            "email", real_email, config=cfg, sns_client=sns_paginated, logger=logger
+        )
+        == "pending_confirmation"
+    )
+    assert len(sns_paginated.list_calls) == 2
+    assert sns_paginated.subscribe_calls == []
+
+
+def test_sns_skip_rules_for_rfc2606_and_unsafe_webhooks() -> None:
+    cfg = _test_config()
+    sns = _FakeSubscribingSNSClient()
+    logger, _ = _capture_logger()
+
+    for dummy_email in ("alice@example.com", "u@foo.test", "u@bar.invalid"):
+        assert should_skip_subscription("email", dummy_email) == "skipped_example_domain"
+        assert (
+            ensure_trip_subscription("email", dummy_email, config=cfg, sns_client=sns, logger=logger)
+            == "skipped_example_domain"
+        )
+
+    assert should_skip_subscription("webhook", "https://hooks.example.org/hook") == "skipped_example_domain"
+    for unsafe_url in (
+        "http://hooks.slack.com/services/T0/B0/X",
+        "https://127.0.0.1/hook",
+        "https://169.254.169.254/latest/meta-data",
+        "https://localhost/hook",
+    ):
+        assert should_skip_subscription("webhook", unsafe_url) == "skipped_unsafe_webhook"
+        assert (
+            ensure_trip_subscription("webhook", unsafe_url, config=cfg, sns_client=sns, logger=logger)
+            == "skipped_unsafe_webhook"
+        )
+
+    assert sns.subscribe_calls == []
+
+    # Public HTTPS webhook subscribes cleanly with Protocol="https"
+    public_webhook = "https://hooks.slack.com/services/T0/B0/X"
+    assert should_skip_subscription("webhook", public_webhook) is None
+    assert (
+        ensure_trip_subscription("webhook", public_webhook, config=cfg, sns_client=sns, logger=logger)
+        == "confirmation_sent"
+    )
+    assert len(sns.subscribe_calls) == 1
+    assert sns.subscribe_calls[0]["Protocol"] == "https"
+
+
+def test_post_trips_resilient_on_sns_failure_and_publish_includes_destination_hash() -> None:
+    cfg = _test_config()
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    sns_fail = _FakeSubscribingSNSClient(fail_subscribe=True)
+    logger, stream = _capture_logger()
+
+    real_email = "passenger@indianrail-alerts.co.in"
+    payload = _sample_trip_payload(destination=real_email)
+
+    resp = api_handler.lambda_handler(
+        {"httpMethod": "POST", "path": "/trips", "body": json.dumps(payload)},
+        config=cfg,
+        repository=repo,
+        sns_client=sns_fail,
+        logger=logger,
+    )
+    assert resp["statusCode"] == 201
+    created = json.loads(resp["body"])
+    validate_trip_response(created)
+    assert "non-blocking error" in created["audit_timeline"][0]["detail"]
+    assert real_email not in created["audit_timeline"][0]["detail"]
+    assert real_email not in stream.getvalue()
+
+    # Verify sns.publish includes destination_hash, trip_id, band matching destination_hash()
+    sns_pub = _FakeSubscribingSNSClient()
+    red_event = build_scenario_event(
+        trip_id=created["trip_id"], trace_id="sim_pub_hash", scenario="dense_fog_crisis"
+    )
+    eval_out = evaluator_handler.lambda_handler(
+        red_event, config=cfg, repository=repo, sns_client=sns_pub, logger=logger
+    )
+    assert eval_out["alert_state"]["alert_sent"] is True
+    assert len(sns_pub.published) == 1
+    attrs = sns_pub.published[0]["MessageAttributes"]
+    assert attrs["destination_hash"]["StringValue"] == destination_hash("email", real_email)
+    assert attrs["trip_id"]["StringValue"] == created["trip_id"]
+    assert attrs["band"]["StringValue"] == "RED"
+    assert real_email not in stream.getvalue()
+
+
+def test_sam_template_least_privilege_sns_subscribe_wiring() -> None:
+    template_path = Path(__file__).resolve().parents[2] / "infra" / "template.yaml"
+    text = template_path.read_text(encoding="utf-8")
+
+    assert 'Resource: "*"' not in text
+    assert "Resource: '*'" not in text
+    assert "SNS_TOPIC_ARN: !Ref KohraConnectSnsTopic" in text
+    assert "sns:Subscribe" in text
+    assert "sns:ListSubscriptionsByTopic" in text
+    assert "Resource: !Ref KohraConnectSnsTopic" in text
+    assert "AWS_REGION:" not in text

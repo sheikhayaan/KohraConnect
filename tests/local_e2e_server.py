@@ -34,11 +34,37 @@ class LocalSNSClient:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.published: list[dict[str, Any]] = []
+        self.subscriptions: list[dict[str, Any]] = []
 
     @property
     def publish_count(self) -> int:
         with self._lock:
             return len(self.published)
+
+    def list_subscriptions_by_topic(self, **kwargs: Any) -> dict[str, Any]:  # noqa: ARG002
+        with self._lock:
+            return {"Subscriptions": list(self.subscriptions)}
+
+    def subscribe(
+        self,
+        *,
+        TopicArn: str,
+        Protocol: str,
+        Endpoint: str,
+        Attributes: dict[str, str] | None = None,
+        ReturnSubscriptionArn: bool = False,  # noqa: ARG002
+    ) -> dict[str, Any]:
+        with self._lock:
+            self.subscriptions.append(
+                {
+                    "TopicArn": TopicArn,
+                    "Protocol": Protocol,
+                    "Endpoint": Endpoint,
+                    "SubscriptionArn": "PendingConfirmation",
+                    "Attributes": Attributes or {},
+                }
+            )
+            return {"SubscriptionArn": "PendingConfirmation"}
 
     def publish(self, **kwargs: Any) -> dict[str, str]:
         with self._lock:
@@ -167,6 +193,7 @@ class LocalE2ERuntime:
             config=self.config,
             repository=self.repository,
             eventbridge_client=self.eb_client,
+            sns_client=self.sns_client,
             weather_fetcher=self.weather_fetcher,
             logger=self.logger,
         )
