@@ -16,6 +16,7 @@ flowchart LR
 ```
 
 ## Folder Ownership
+
 - `contracts/` — Frozen JSON schemas, mocks, and DynamoDB schema (Leader only)
 - `infra/` — AWS SAM infrastructure (`ap-south-1`)
 - `engine/` — Pure Python Bayesian risk model + deterministic backup matcher
@@ -31,5 +32,6 @@ pytest tests/unit -v
 ```
 
 ## Third-Party Data & Attribution
+
 - Live fog visibility data: Open-Meteo API (CC BY 4.0).
 - AI coding tools used are documented in `AI_TOOLS.md`.
