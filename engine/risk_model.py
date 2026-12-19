@@ -26,16 +26,26 @@ def normal_cdf(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
+def _safe_nonneg_int(value: Any) -> int | None:
+    """Coerce a finite numeric value to a non-negative int; return None for bool/NaN/Inf/negative."""
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    fval = float(value)
+    if not math.isfinite(fval) or fval < 0:
+        return None
+    return int(round(fval))
+
+
 def assess_health(
     trip_config: Mapping[str, Any],
     telemetry_detail: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Assess telemetry freshness and upstream availability without silent defaults."""
     raw_status = str(telemetry_detail.get("upstream_status") or "UPSTREAM_UNAVAILABLE")
-    fog_visibility_m = telemetry_detail.get("fog_visibility_m")
-    fog_reading_age_sec = telemetry_detail.get("fog_reading_age_sec")
-    train_ping_age_sec = telemetry_detail.get("train_ping_age_sec")
-    leg1_delay_min = telemetry_detail.get("leg1_delay_min")
+    fog_visibility_m = _safe_nonneg_int(telemetry_detail.get("fog_visibility_m"))
+    fog_reading_age_sec = _safe_nonneg_int(telemetry_detail.get("fog_reading_age_sec"))
+    train_ping_age_sec = _safe_nonneg_int(telemetry_detail.get("train_ping_age_sec"))
+    leg1_delay_min = _safe_nonneg_int(telemetry_detail.get("leg1_delay_min"))
 
     train_no = str(trip_config.get("leg1", {}).get("train_no") or "").strip()
     train_label = f"Train {train_no}" if train_no else "Leg 1 train"
@@ -149,7 +159,7 @@ def compute_risk_and_evidence(
     sigma_prior = max(MIN_SIGMA_FLOOR, prior.sigma_prior_min)
     mu_prior = prior.mu_prior_min
 
-    raw_delay = telemetry_detail.get("leg1_delay_min")
+    raw_delay = _safe_nonneg_int(telemetry_detail.get("leg1_delay_min"))
     if raw_delay is None:
         mu_post = mu_prior
         sigma_post = max(MIN_SIGMA_FLOOR, sigma_prior * 1.25)

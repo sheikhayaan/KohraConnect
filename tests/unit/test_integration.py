@@ -866,8 +866,8 @@ class _FakeJsonHttpResp:
     def __exit__(self, *args: Any) -> None:
         return None
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, n: int = -1) -> bytes:
+        return self._body if n < 0 else self._body[:n]
 
 
 def test_irctc_client_parsing_errors_and_no_zero_delay_fabrication() -> None:
@@ -923,7 +923,7 @@ def test_irctc_client_parsing_errors_and_no_zero_delay_fabrication() -> None:
     assert live["status"] == "ok"
     assert live["delay_min"] == 42
     assert live["current_station"] == "CNB"
-    assert live["platform"] == "4"
+    assert live["platform"] == "PF 4"
     assert live["source"] == "irctc.dev"
     assert seen_headers[0]["x-api-key"] == "test-irctc-secret-key-999"
 
@@ -1087,3 +1087,354 @@ def test_live_proxy_endpoints_validate_inputs_cors_and_redact_key() -> None:
         logger=logger,
     )
     assert r_bad_station["statusCode"] == 400
+
+
+def test_irctc_live_verified_schema_train_and_station_board() -> None:
+    secret_key = "test-irctc-secret-key-999"
+    cfg = _irctc_test_config(api_key=secret_key)
+
+    live_train_payload = {
+        "success": True,
+        "data": {
+            "trainNumber": "12302",
+            "trainName": "Hwh Rajdhani",
+            "currentLocation": "Subedarganj",
+            "locationStatus": "departed from",
+            "currentDelayMin": 16,
+            "currentDelayStr": "+16 min",
+            "lastUpdated": "19 Dec 2026 23:55",
+            "totalDistanceKm": 1449,
+            "totalHalts": 9,
+            "stops": [
+                None,
+                {},
+                {
+                    "stationName": "Kanpur Central",
+                    "day": 1,
+                    "date": "19-Dec",
+                    "arrives": "21:45",
+                    "departs": "21:56",
+                    "delayMin": 21,
+                    "delayStr": "+21 min",
+                    "isOnTime": False,
+                    "status": "passed",
+                    "distanceKm": 441,
+                },
+            ],
+        },
+    }
+    res_stop = fetch_live_train_status(
+        "12302",
+        "2026-12-19",
+        config=cfg,
+        transfer_station="CNB",
+        opener=lambda req, timeout=4.5: _FakeJsonHttpResp(live_train_payload),
+    )
+    assert res_stop["status"] == "ok"
+    assert res_stop["delay_min"] == 21
+    assert res_stop["current_station"] == "Subedarganj"
+    assert res_stop["status_text"] == "departed from Subedarganj (+16 min)"
+    assert res_stop["observed_at"] == "2026-12-19T23:55:00+05:30"
+
+    # When matched stop has delayMin=None, fall back to currentDelayMin=16
+    fallback_payload = json.loads(json.dumps(live_train_payload))
+    fallback_payload["data"]["stops"][2]["delayMin"] = None
+    res_fb = fetch_live_train_status(
+        "12302",
+        "2026-12-19",
+        config=cfg,
+        transfer_station="CNB",
+        opener=lambda req, timeout=4.5: _FakeJsonHttpResp(fallback_payload),
+    )
+    assert res_fb["status"] == "ok"
+    assert res_fb["delay_min"] == 16
+
+    # Verified station board top-level trains + platform dict + arrival/departure dicts
+    station_payload = {
+        "success": True,
+        "stationCode": "CNB",
+        "stationName": "KANPUR CENTRAL",
+        "totalTrains": 35,
+        "trains": [
+            {
+                "trainNo": "22433",
+                "trainName": "GCT ANVT SF EXP",
+                "route": "GCT-ANVT",
+                "trainType": "SUPERFAST",
+                "platform": {"number": "2", "isProvisional": True},
+                "arrival": {
+                    "isSource": False,
+                    "scheduled": "22:55",
+                    "actualOrEstimated": "23:44*",
+                    "delay": "49 Mins.",
+                    "delayMinutes": 49,
+                    "status": "DELAYED",
+                },
+                "departure": {
+                    "isDestination": False,
+                    "scheduled": "23:00",
+                    "actualOrEstimated": "23:45*",
+                    "delay": "45 Mins.",
+                    "delayMinutes": 45,
+                    "status": "DELAYED",
+                },
+            },
+            {
+                "trainNo": "12302",
+                "trainName": "HWH RAJDHANI",
+                "platform": {"number": "5", "isProvisional": False},
+                "arrival": {"isSource": True, "scheduled": None},
+                "departure": {
+                    "isDestination": False,
+                    "scheduled": "00:10",
+                    "actualOrEstimated": "00:10",
+                    "delay": "On Time",
+                    "delayMinutes": 0,
+                    "status": "ON_TIME",
+                },
+            },
+            {
+                "trainNo": "14000",
+                "trainName": "EMPTY PF EXP",
+                "platform": {},
+                "arrival": {
+                    "isSource": False,
+                    "scheduled": "01:00",
+                    "actualOrEstimated": "01:15",
+                    "delayMinutes": True,  # hostile bool
+                    "status": "UNKNOWN",
+                },
+            },
+            {
+                "trainNo": "14001",
+                "trainName": "STR DELAY EXP",
+                "platform": {"number": None},
+                "arrival": {
+                    "isSource": False,
+                    "scheduled": "01:30",
+                    "actualOrEstimated": "02:19",
+                    "delayMinutes": "49",  # hostile string
+                    "status": "DELAYED",
+                },
+            },
+        ],
+    }
+    board = fetch_live_station_board(
+        "CNB",
+        config=cfg,
+        opener=lambda req, timeout=4.5: _FakeJsonHttpResp(station_payload),
+    )
+    assert board["status"] == "ok"
+    assert len(board["trains"]) == 4
+
+    t0, t1, t2, t3 = board["trains"]
+    assert t0["platform"] == "PF 2 (prov.)"
+    assert t0["scheduled_time"] == "22:55"
+    assert t0["expected_time"] == "23:44*"
+    assert t0["delay_min"] == 49
+    assert t0["status_text"] == "DELAYED"
+
+    assert t1["platform"] == "PF 5"
+    assert t1["scheduled_time"] == "00:10"
+    assert t1["delay_min"] == 0
+    assert t1["status_text"] == "ON_TIME"
+
+    assert t2["platform"] is None
+    assert t2["delay_min"] is None
+
+    assert t3["platform"] is None
+    assert t3["delay_min"] is None
+
+
+def test_irctc_hostile_payloads_and_error_handling() -> None:
+    import urllib.error
+
+    secret_key = "test-irctc-secret-key-999"
+    cfg = _irctc_test_config(api_key=secret_key)
+
+    class _RawBytesResp:
+        def __init__(self, raw: bytes, status: int = 200) -> None:
+            self._raw = raw
+            self.status = status
+
+        def read(self, n: int = -1) -> bytes:
+            return self._raw if n < 0 else self._raw[:n]
+
+        def __enter__(self) -> "_RawBytesResp":
+            return self
+
+        def __exit__(self, *args: Any) -> bool:
+            return False
+
+    hostile_json_cases = [
+        {},
+        {"success": False},
+        {"data": None},
+        {"data": {"stops": [None, {}], "currentDelayMin": -5}},
+        {"data": {"currentDelayMin": 999999}},
+        {"data": {"currentDelayMin": True}},
+        {"data": {"currentDelayMin": "16"}},
+        {"data": {"lastUpdated": "not-a-date", "currentStation": "कानपुर Central 🚉"}},
+    ]
+    for payload in hostile_json_cases:
+        res = fetch_live_train_status(
+            "12302",
+            "2026-12-19",
+            config=cfg,
+            opener=lambda req, timeout=4.5, p=payload: _FakeJsonHttpResp(p),
+        )
+        assert res["status"] == "unavailable"
+        assert "delay_min" not in res
+        assert secret_key not in json.dumps(res)
+
+    # Hostile station board payloads
+    for payload in (
+        {},
+        {"success": False},
+        {"data": None},
+        {"trains": "not-a-list"},
+    ):
+        res_b = fetch_live_station_board(
+            "CNB",
+            config=cfg,
+            opener=lambda req, timeout=4.5, p=payload: _FakeJsonHttpResp(p),
+        )
+        assert res_b["status"] == "unavailable"
+        assert res_b["trains"] == []
+
+    # Raw hostile HTTP responses: NaN JSON, HTML 502, huge body, HTTP 401/403/429/500/503
+    raw_cases = [
+        _RawBytesResp(b'{"data":{"currentDelayMin":NaN}}'),
+        _RawBytesResp(b"<html>502 Bad Gateway</html>"),
+        _RawBytesResp(b"{" + b" " * (1_048_576 + 10) + b"}"),
+        _RawBytesResp(b"{}", status=401),
+        _RawBytesResp(b"{}", status=403),
+        _RawBytesResp(b"{}", status=429),
+        _RawBytesResp(b"{}", status=500),
+        _RawBytesResp(b"{}", status=503),
+    ]
+    for resp_obj in raw_cases:
+        res_r = fetch_live_train_status(
+            "12302",
+            "2026-12-19",
+            config=cfg,
+            opener=lambda req, timeout=4.5, r=resp_obj: r,
+        )
+        assert res_r["status"] == "unavailable"
+        assert "delay_min" not in res_r
+
+    # Network exceptions
+    for exc in (TimeoutError("timeout"), urllib.error.URLError("dns fail")):
+        def _boom(req: Any, timeout: float = 4.5, e: Exception = exc) -> Any:
+            raise e
+
+        res_e = fetch_live_train_status("12302", "2026-12-19", config=cfg, opener=_boom)
+        assert res_e["status"] == "unavailable"
+        assert "delay_min" not in res_e
+
+
+def test_api_route_and_input_injection_attacks() -> None:
+    cfg = _irctc_test_config(api_key="test-irctc-secret-key-999")
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    sns = _FakeSubscribingSNSClient()
+    logger, stream = _capture_logger()
+
+    bad_train_paths = [
+        "/live/train/../../etc/passwd",
+        "/live/train/1234",
+        "/live/train/123456",
+        "/live/train/abcde",
+        "/live/train/12302%00",
+        "/live/train/12302\n",
+    ]
+    for bad_path in bad_train_paths:
+        res = api_handler.lambda_handler(
+            {"httpMethod": "GET", "path": bad_path},
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )
+        assert res["statusCode"] == 400, f"Expected 400 for {bad_path!r}, got {res['statusCode']}"
+
+    bad_station_paths = [
+        "/live/station/../../etc",
+        "/live/station/C",
+        "/live/station/TOOLONG",
+        "/live/station/cnb!",
+        "/live/station/CNB\n",
+    ]
+    for bad_path in bad_station_paths:
+        res = api_handler.lambda_handler(
+            {"httpMethod": "GET", "path": bad_path},
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )
+        assert res["statusCode"] == 400, f"Expected 400 for {bad_path!r}, got {res['statusCode']}"
+
+    # Non-finite JSON constant rejected cleanly with 400
+    res_nan = api_handler.lambda_handler(
+        {
+            "httpMethod": "POST",
+            "path": "/trips",
+            "body": '{"alert_threshold": NaN}',
+        },
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert res_nan["statusCode"] == 400
+
+    # Extreme alert_threshold values rejected with 400
+    for bad_thresh in (0, 1, -0.5, 1.5):
+        bad_payload = _sample_trip_payload()
+        bad_payload["alert_threshold"] = bad_thresh
+        res_t = api_handler.lambda_handler(
+            {"httpMethod": "POST", "path": "/trips", "body": json.dumps(bad_payload)},
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )
+        assert res_t["statusCode"] == 400
+
+    # RFC-2606 email and SSRF webhooks never trigger sns.subscribe
+    for ch_type, dest in (
+        ("email", "test@example.com"),
+        ("webhook", "http://127.0.0.1/hook"),
+        ("webhook", "https://169.254.169.254/latest/meta-data"),
+        ("webhook", "https://localhost/hook"),
+    ):
+        payload = _sample_trip_payload()
+        payload["alert_channel"] = {"type": ch_type, "destination": dest}
+        payload["traveler_name"] = "<script>alert(1)</script>"
+        res_ssrf = api_handler.lambda_handler(
+            {"httpMethod": "POST", "path": "/trips", "body": json.dumps(payload)},
+            config=cfg,
+            repository=repo,
+            sns_client=sns,
+            irctc_fetcher=lambda *a, **kw: {"status": "disabled"},
+            logger=logger,
+        )
+        assert res_ssrf["statusCode"] == 201
+        assert len(sns.subscribe_calls) == 0
+        assert "test@example.com" not in stream.getvalue()
+
+
+def test_lambda_two_positional_arg_signatures() -> None:
+    import inspect
+
+    for handler in (api_handler.lambda_handler, evaluator_handler.lambda_handler):
+        sig = inspect.signature(handler)
+        pos_params = [
+            p
+            for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        assert len(pos_params) == 2
+
+    # Ensure 2-positional-arg call works on api_handler without AWS credentials
+    res = api_handler.lambda_handler(
+        {"requestContext": {"http": {"method": "OPTIONS"}}, "rawPath": "/trips"},
+        None,
+    )
+    assert res["statusCode"] == 204

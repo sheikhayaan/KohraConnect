@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 from datetime import datetime, time, timedelta
 from typing import Any, Callable
@@ -28,14 +29,14 @@ from integration.validation import (
     validate_trip_response,
 )
 
-_TRIP_PATH_RE = re.compile(r"^/trips/([^/]+)$")
-_SIMULATE_PATH_RE = re.compile(r"^/trips/([^/]+)/simulate$")
-_LIVE_STATION_PATH_RE = re.compile(r"^/live/station/(.+)$")
-_LIVE_TRAIN_PATH_RE = re.compile(r"^/live/train/(.+)$")
-_STATION_CODE_RE = re.compile(r"^[A-Za-z]{2,5}$")
-_TRAIN_NO_RE = re.compile(r"^\d{5}$")
-_DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+_TRIP_PATH_RE = re.compile(r"^/trips/([^/]+)\Z")
+_SIMULATE_PATH_RE = re.compile(r"^/trips/([^/]+)/simulate\Z")
+_LIVE_STATION_PATH_RE = re.compile(r"^/live/station/(.+)\Z", re.DOTALL)
+_LIVE_TRAIN_PATH_RE = re.compile(r"^/live/train/(.+)\Z", re.DOTALL)
+_STATION_CODE_RE = re.compile(r"^[A-Za-z]{2,5}\Z")
+_TRAIN_NO_RE = re.compile(r"^\d{5}\Z")
+_DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})\Z")
 _ALLOWED_SIMULATE_KEYS = frozenset({"scenario", "use_live_weather"})
 
 
@@ -102,8 +103,11 @@ def _parse_json_body(event: dict[str, Any], max_bytes: int) -> dict[str, Any]:
     if len(body_bytes) > max_bytes:
         raise ValidationError(f"Request body exceeds {max_bytes} bytes limit.")
 
+    def _reject_constant(token: str) -> Any:
+        raise ValidationError(f"Non-finite JSON constant rejected: {token}")
+
     try:
-        parsed = json.loads(body_bytes.decode("utf-8"))
+        parsed = json.loads(body_bytes.decode("utf-8"), parse_constant=_reject_constant)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValidationError("Malformed JSON request body.") from exc
 
@@ -131,7 +135,9 @@ def _sns_status_detail(channel_type: str, status: str) -> str:
         return "SNS confirmation still pending — check inbox/spam."
     if status == "skipped_example_domain":
         return "SNS auto-subscribe skipped for example/test domain."
-    if status in {"skipped_unsafe_webhook", "skipped_invalid_email", "skipped_unsupported_channel"}:
+    if status == "skipped_invalid_email":
+        return "SNS auto-subscribe skipped: invalid email destination."
+    if status in {"skipped_unsafe_webhook", "skipped_unsupported_channel"}:
         return "SNS auto-subscribe skipped: webhook requires public HTTPS URL."
     if status == "disabled":
         return "SNS disabled (local mode)."
@@ -271,16 +277,31 @@ def _handle_create_trip(
         )
         live_status = str(live_res.get("status") or "unavailable")
         if live_status == "ok" and live_res.get("delay_min") is not None:
-            delay_val = max(0, min(720, int(live_res["delay_min"])))
-            baseline_detail["leg1_delay_min"] = delay_val
-            baseline_detail["train_ping_age_sec"] = 30
-            baseline_detail["upstream_status"] = "HEALTHY"
-            parts = [f"Live train delay via irctc.dev ({delay_val}m)"]
-            if live_res.get("current_station"):
-                parts.append(f"at {live_res['current_station']}")
-            if live_res.get("platform"):
-                parts.append(f"PF {live_res['platform']}")
-            live_note = " ".join(parts) + "."
+            raw_live_delay = live_res["delay_min"]
+            if (
+                isinstance(raw_live_delay, bool)
+                or not isinstance(raw_live_delay, (int, float))
+                or not math.isfinite(float(raw_live_delay))
+                or float(raw_live_delay) < 0
+            ):
+                live_status = "unavailable"
+                baseline_detail["upstream_status"] = "UPSTREAM_UNAVAILABLE"
+                baseline_detail["train_ping_age_sec"] = None
+                baseline_detail["leg1_delay_min"] = None
+                live_note = "irctc.dev unavailable; fallback telemetry used."
+            else:
+                delay_val = max(0, min(720, int(round(float(raw_live_delay)))))
+                baseline_detail["leg1_delay_min"] = delay_val
+                baseline_detail["train_ping_age_sec"] = 30
+                baseline_detail["upstream_status"] = "HEALTHY"
+                parts = [f"Live train delay via irctc.dev ({delay_val}m)"]
+                if live_res.get("current_station"):
+                    parts.append(f"at {live_res['current_station']}")
+                if live_res.get("platform"):
+                    pf_text = str(live_res["platform"]).strip()
+                    pf_label = pf_text if pf_text.upper().startswith("PF ") else f"PF {pf_text}"
+                    parts.append(pf_label)
+                live_note = " ".join(parts) + "."
         elif live_status == "unavailable":
             # Non-negotiable invariant: never fabricate 0 delay when live API is unavailable.
             baseline_detail["upstream_status"] = "UPSTREAM_UNAVAILABLE"
@@ -393,8 +414,8 @@ def _handle_live_station_board(
     logger: StructuredLogger,
     irctc_station_fn: Callable[..., dict[str, Any]] | None,
 ) -> dict[str, Any]:
-    raw_code = str(code_raw or "").strip()
-    if not _STATION_CODE_RE.match(raw_code):
+    raw_code = str(code_raw) if code_raw is not None else ""
+    if not _STATION_CODE_RE.fullmatch(raw_code):
         raise ValidationError("station code must be 2-5 alphabetic characters.")
     code = raw_code.upper()
 
@@ -426,8 +447,8 @@ def _handle_live_train_status(
     logger: StructuredLogger,
     irctc_fetcher: Callable[..., dict[str, Any]] | None,
 ) -> dict[str, Any]:
-    train_no = str(train_no_raw or "").strip()
-    if not _TRAIN_NO_RE.match(train_no):
+    train_no = str(train_no_raw) if train_no_raw is not None else ""
+    if not _TRAIN_NO_RE.fullmatch(train_no):
         raise ValidationError("train_no must be exactly 5 digits.")
 
     query_params = (event or {}).get("queryStringParameters") or {}
@@ -436,13 +457,13 @@ def _handle_live_train_status(
         if isinstance(query_params, dict) and query_params.get("date")
         else now_ist_iso()[:10]
     )
-    if not _DATE_ISO_RE.match(date_iso):
+    if not _DATE_ISO_RE.fullmatch(date_iso):
         raise ValidationError("date query parameter must use YYYY-MM-DD format.")
 
     transfer_station: str | None = None
     if isinstance(query_params, dict) and query_params.get("transfer_station"):
         raw_st = str(query_params["transfer_station"]).strip()
-        if not _STATION_CODE_RE.match(raw_st):
+        if not _STATION_CODE_RE.fullmatch(raw_st):
             raise ValidationError("transfer_station must be 2-5 alphabetic characters.")
         transfer_station = raw_st.upper()
 

@@ -8,6 +8,13 @@ interface LiveStationBoardProps {
   initialData?: LiveStationBoardResponse | null;
 }
 
+function formatPlatformLabel(platform: string | null): string | null {
+  if (!platform) return null;
+  const trimmed = platform.trim();
+  if (!trimmed) return null;
+  return /^PF\s/i.test(trimmed) ? trimmed : `PF ${trimmed}`;
+}
+
 export function LiveStationBoard({ stationCode, initialData = null }: LiveStationBoardProps) {
   const [board, setBoard] = useState<LiveStationBoardResponse | null>(initialData);
   const [loading, setLoading] = useState<boolean>(initialData === null);
@@ -89,37 +96,63 @@ export function LiveStationBoard({ stationCode, initialData = null }: LiveStatio
         </p>
       ) : (
         <ul className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] text-xs">
-          {board.trains.map((tr, idx) => (
-            <li
-              key={`${tr.train_no}-${idx}`}
-              className="flex items-center justify-between gap-2 py-2"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--ink-primary)] tabular-nums">
-                  <TrainFront className="h-3 w-3 shrink-0 text-sky-300" aria-hidden="true" />
-                  <span>{tr.train_no}</span>
-                  {tr.train_name && (
-                    <span className="truncate font-sans font-normal text-[var(--ink-secondary)]">
-                      {tr.train_name}
+          {board.trains.map((tr, idx) => {
+            const pfLabel = formatPlatformLabel(tr.platform);
+            const timeRange = tr.scheduled_time
+              ? tr.expected_time && tr.expected_time !== tr.scheduled_time
+                ? `${tr.scheduled_time} → ${tr.expected_time}`
+                : tr.scheduled_time
+              : tr.expected_time ?? '—';
+            const isDelayed = tr.delay_min !== null && tr.delay_min > 15;
+            const isOnTime = tr.delay_min === 0 || (tr.status_text?.toUpperCase() === 'ON_TIME');
+            const badgeText =
+              tr.delay_min !== null
+                ? tr.delay_min === 0
+                  ? 'ON_TIME'
+                  : `+${tr.delay_min}m`
+                : tr.status_text || 'LIVE';
+
+            return (
+              <li
+                key={`${tr.train_no}-${idx}`}
+                className="flex items-start justify-between gap-2 py-2 sm:items-center"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--ink-primary)] tabular-nums">
+                    <TrainFront className="h-3 w-3 shrink-0 text-sky-300" aria-hidden="true" />
+                    <span className="shrink-0">{tr.train_no}</span>
+                    {tr.train_name && (
+                      <span className="truncate font-sans font-normal text-[var(--ink-secondary)]">
+                        {tr.train_name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
+                    <span>{timeRange}</span>
+                    {pfLabel && <span>· {pfLabel}</span>}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-0.5">
+                  <span
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                      isDelayed
+                        ? 'border-[var(--risk-amber-border)] bg-[var(--risk-amber-bg)] text-[var(--risk-amber-ink)]'
+                        : isOnTime
+                          ? 'border-[var(--risk-green-border)] bg-[var(--risk-green-bg)] text-[var(--risk-green-ink)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                    }`}
+                  >
+                    {badgeText}
+                  </span>
+                  {tr.delay_min !== null && tr.delay_min > 0 && tr.status_text && (
+                    <span className="font-mono text-[9px] uppercase tracking-wide text-[var(--ink-muted)]">
+                      {tr.status_text}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
-                  {tr.scheduled_time ? `Sch ${tr.scheduled_time}` : 'Sch —'}
-                  {tr.platform ? ` · PF ${tr.platform}` : ''}
-                </p>
-              </div>
-              <span
-                className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
-                  tr.delay_min !== null && tr.delay_min > 15
-                    ? 'border-[var(--risk-amber-border)] bg-[var(--risk-amber-bg)] text-[var(--risk-amber-ink)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
-                }`}
-              >
-                {tr.delay_min !== null ? (tr.delay_min === 0 ? 'On time' : `+${tr.delay_min}m`) : tr.status_text || 'Live'}
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

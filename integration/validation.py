@@ -17,10 +17,10 @@ SCHEMAS_DIR = ROOT_DIR / "contracts" / "schemas"
 
 _IST_OFFSET = timedelta(hours=5, minutes=30)
 _ISO_IST_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30$"
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+05:30\Z"
 )
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_TRIP_ID_RE = re.compile(r"^trip_[A-Za-z0-9_-]{3,40}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+\Z")
+_TRIP_ID_RE = re.compile(r"^trip_[A-Za-z0-9_-]{3,40}\Z")
 
 
 class ValidationError(ValueError):
@@ -54,7 +54,7 @@ def _validate_against_schema(payload: Any, schema_filename: str, label: str) -> 
 
 def parse_ist_timestamp(value: Any, field_name: str) -> datetime:
     """Validate and parse a strict ISO-8601 IST (+05:30) timestamp string."""
-    if not isinstance(value, str) or not _ISO_IST_RE.match(value):
+    if not isinstance(value, str) or not _ISO_IST_RE.fullmatch(value):
         raise ValidationError(
             f"{field_name} must be a valid ISO-8601 IST timestamp ending with +05:30."
         )
@@ -69,7 +69,7 @@ def parse_ist_timestamp(value: Any, field_name: str) -> datetime:
 
 def validate_trip_id(trip_id: Any) -> str:
     """Validate a path trip_id identifier to prevent malformed keys or injection."""
-    if not isinstance(trip_id, str) or not _TRIP_ID_RE.match(trip_id):
+    if not isinstance(trip_id, str) or not _TRIP_ID_RE.fullmatch(trip_id):
         raise ValidationError("trip_id must match pattern trip_<alphanumeric>.")
     return trip_id
 
@@ -87,7 +87,7 @@ def validate_trip_request(payload: Any) -> dict[str, Any]:
     channel_type = channel["type"]
     destination = channel["destination"].strip()
     if channel_type == "email":
-        if not _EMAIL_RE.match(destination):
+        if not _EMAIL_RE.fullmatch(destination):
             errors.append("alert_channel.destination must be a valid email address.")
     elif channel_type == "webhook":
         parsed = urlsplit(destination)

@@ -199,21 +199,35 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
           source: 'irctc.dev',
           trains: [
             {
+              train_no: '22433',
+              train_name: 'GCT ANVT SF EXP',
+              scheduled_time: '22:55',
+              expected_time: '23:44*',
+              delay_min: 49,
+              platform: 'PF 2 (prov.)',
+              status_text: 'DELAYED',
+            },
+            {
               train_no: '12302',
               train_name: 'Howrah Rajdhani',
               scheduled_time: '21:30',
-              expected_time: '21:55',
-              delay_min: 25,
-              platform: '4',
-              status_text: 'Delayed',
+              expected_time: '21:30',
+              delay_min: 0,
+              platform: 'PF 5',
+              status_text: 'ON_TIME',
             },
           ],
         }}
       />,
     );
     expect(screen.getByText('Live irctc.dev')).toBeInTheDocument();
-    expect(screen.getByText('12302')).toBeInTheDocument();
-    expect(screen.getByText('+25m')).toBeInTheDocument();
+    expect(screen.getByText('22433')).toBeInTheDocument();
+    expect(screen.getByText('+49m')).toBeInTheDocument();
+    expect(screen.getByText('22:55 → 23:44*')).toBeInTheDocument();
+    expect(screen.getByText('· PF 2 (prov.)')).toBeInTheDocument();
+    expect(screen.queryByText(/PF PF/i)).not.toBeInTheDocument();
+    expect(screen.getByText('DELAYED')).toBeInTheDocument();
+    expect(screen.getByText('ON_TIME')).toBeInTheDocument();
 
     rerender(
       <LiveStationBoard

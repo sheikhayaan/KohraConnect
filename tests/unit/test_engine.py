@@ -537,3 +537,66 @@ def test_probability_non_saturation_and_tight_layover_sensitivity() -> None:
     }
     ext_out = evaluate_trip(_demo_trip_config(), extreme_detail, "2026-12-18T19:45:00+05:30")
     assert ext_out["risk"]["survival_probability"] == 0.01
+
+
+def test_hostile_telemetry_values_and_monotonicity() -> None:
+    cfg = _demo_trip_config()
+    now_ist = "2026-12-18T19:45:00+05:30"
+
+    # Hostile extreme / NaN / Inf / negative / bool telemetry never crashes or violates schema bounds
+    for fog in (0, 50, 80, 250, 900, 10000, -50, float("nan"), float("inf")):
+        for delay in (0, 300, float("nan"), True):
+            for ping_age in (0, 900, 3600, 86400):
+                detail = {
+                    "trip_id": "trip_hostile",
+                    "trace_id": "sim_hostile",
+                    "fog_visibility_m": fog,
+                    "leg1_delay_min": delay,
+                    "train_ping_age_sec": ping_age,
+                    "upstream_status": "HEALTHY",
+                    "replay_duplicate": False,
+                }
+                out = evaluate_trip(cfg, detail, now_ist)
+                prob = out["risk"]["survival_probability"]
+                margin = out["risk"]["confidence_margin"]
+                assert math.isfinite(prob) and 0.01 <= prob <= 0.99
+                assert math.isfinite(margin) and 0.02 <= margin <= 0.5
+                vis = out["telemetry_health"]["fog_visibility_m"]
+                assert vis is None or vis >= 0
+
+    # Strict monotonicity: worse visibility and worse delay never increase survival probability
+    vis_probs = [
+        evaluate_trip(
+            cfg,
+            {
+                "trip_id": "trip_m",
+                "trace_id": "sim_m",
+                "fog_visibility_m": v,
+                "leg1_delay_min": 20,
+                "train_ping_age_sec": 60,
+                "upstream_status": "HEALTHY",
+                "replay_duplicate": False,
+            },
+            now_ist,
+        )["risk"]["survival_probability"]
+        for v in (10000, 900, 250, 80, 50, 0)
+    ]
+    assert all(vis_probs[i] >= vis_probs[i + 1] for i in range(len(vis_probs) - 1))
+
+    delay_probs = [
+        evaluate_trip(
+            cfg,
+            {
+                "trip_id": "trip_d",
+                "trace_id": "sim_d",
+                "fog_visibility_m": 250,
+                "leg1_delay_min": d,
+                "train_ping_age_sec": 60,
+                "upstream_status": "HEALTHY",
+                "replay_duplicate": False,
+            },
+            now_ist,
+        )["risk"]["survival_probability"]
+        for d in (0, 15, 30, 60, 120, 300)
+    ]
+    assert all(delay_probs[i] >= delay_probs[i + 1] for i in range(len(delay_probs) - 1))
