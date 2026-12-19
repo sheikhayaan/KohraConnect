@@ -1,11 +1,15 @@
-# Replace @leader, @person1, @person2, @person3 with your team's real GitHub usernames.
-/AGENTS.md       @leader
-/.agents/        @leader
-/contracts/      @leader
-/README.md       @leader
-/AI_TOOLS.md     @leader
-/infra/          @person1
-/engine/         @person2
-/frontend/       @person3
-/integration/    @leader
-/tests/          @leader
+# KohraConnect Code Owners
+/AGENTS.md       @sheikhayaan
+/.agents/        @sheikhayaan
+/contracts/      @sheikhayaan
+/README.md       @sheikhayaan
+/AI_TOOLS.md     @sheikhayaan
+/LICENSE         @sheikhayaan
+/.gitignore      @sheikhayaan
+/.github/        @sheikhayaan
+/infra/          @suhaib-ilahi
+# Co-owned by @sheikhayaan until Zunaid's GitHub handle is added below:
+/engine/         @sheikhayaan
+/frontend/       @KavyanshKadyan
+/integration/    @sheikhayaan
+/tests/          @sheikhayaan
