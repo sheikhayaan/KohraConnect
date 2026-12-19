@@ -10,6 +10,9 @@ const MODE_ICON: Record<BackupMode, typeof TrainFront> = {
 
 export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
   const { backup_routes, risk } = trip;
+  const hasLiveBackups = backup_routes.some((r) =>
+    r.recovery_note.toLowerCase().includes('irctc.dev'),
+  );
 
   return (
     <section aria-labelledby="backups-heading" className="ruled-section space-y-3">
@@ -22,8 +25,9 @@ export function BackupRoutesPanel({ trip }: { trip: TripResponse }) {
             Schedule-verified onward connections ranked by transfer margin.
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-            Curated reference timetable (11 corridors) — verify running days and live seats on IRCTC
-            before booking.
+            {hasLiveBackups
+              ? 'Includes live irctc.dev search results merged with curated 11-corridor reference timetable — verify live seats on IRCTC.'
+              : 'Curated reference timetable (11 corridors) — verify running days and live seats on IRCTC before booking.'}
           </p>
         </div>
         <span className="font-mono text-xs text-[var(--ink-secondary)] tabular-nums">

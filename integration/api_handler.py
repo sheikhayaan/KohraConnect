@@ -5,17 +5,24 @@ from __future__ import annotations
 import base64
 import json
 import re
+from datetime import datetime, time, timedelta
 from typing import Any, Callable
 from uuid import uuid4
 
 from integration.config import IntegrationConfig, load_config
 from integration.engine_adapter import EngineCallable, evaluate_trip
-from integration.logging_utils import StructuredLogger, now_ist_iso, redact_destination
+from integration.irctc_client import (
+    fetch_live_station_board,
+    fetch_live_train_status,
+    search_live_trains,
+)
+from integration.logging_utils import IST, StructuredLogger, now_ist_iso, redact_destination
 from integration.notifier import ensure_trip_subscription
 from integration.repository import TripRepository
 from integration.telemetry import VALID_SCENARIOS, WeatherReading, build_scenario_event
 from integration.validation import (
     ValidationError,
+    parse_ist_timestamp,
     validate_trip_id,
     validate_trip_request,
     validate_trip_response,
@@ -23,6 +30,12 @@ from integration.validation import (
 
 _TRIP_PATH_RE = re.compile(r"^/trips/([^/]+)$")
 _SIMULATE_PATH_RE = re.compile(r"^/trips/([^/]+)/simulate$")
+_LIVE_STATION_PATH_RE = re.compile(r"^/live/station/(.+)$")
+_LIVE_TRAIN_PATH_RE = re.compile(r"^/live/train/(.+)$")
+_STATION_CODE_RE = re.compile(r"^[A-Za-z]{2,5}$")
+_TRAIN_NO_RE = re.compile(r"^\d{5}$")
+_DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 _ALLOWED_SIMULATE_KEYS = frozenset({"scenario", "use_live_weather"})
 
 
@@ -125,6 +138,94 @@ def _sns_status_detail(channel_type: str, status: str) -> str:
     return "SNS auto-subscribe skipped (non-blocking error)."
 
 
+def _parse_live_backup_dt(value: str, anchor_dt: datetime) -> datetime | None:
+    raw = value.strip()
+    if not raw:
+        return None
+    if "T" in raw and raw.endswith("+05:30"):
+        try:
+            return parse_ist_timestamp(raw, "live_backup_time")
+        except ValidationError:
+            return None
+    hhmm = _HHMM_RE.match(raw)
+    if hhmm:
+        hr, mn = int(hhmm.group(1)), int(hhmm.group(2))
+        if 0 <= hr <= 23 and 0 <= mn <= 59:
+            base_date = anchor_dt.astimezone(IST).date()
+            for day_offset in (0, 1):
+                candidate = datetime.combine(
+                    base_date + timedelta(days=day_offset), time(hr, mn), tzinfo=IST
+                )
+                if candidate >= anchor_dt:
+                    return candidate
+    return None
+
+
+def _merge_live_backups(
+    *,
+    existing_routes: list[dict[str, Any]],
+    live_trains: list[dict[str, Any]],
+    trip_config: dict[str, Any],
+    predicted_delay_min: int,
+    buffer_min: int,
+) -> list[dict[str, Any]]:
+    merged = list(existing_routes)
+    if len(merged) >= 3 or not live_trains:
+        return merged
+
+    seen_ids = {str(r["service_id"]) for r in merged}
+    missed_train = str(trip_config["leg2"]["train_no"])
+    leg1_arr = parse_ist_timestamp(
+        trip_config["leg1"]["scheduled_arrival_ist"], "leg1.scheduled_arrival_ist"
+    )
+    est_arr = leg1_arr + timedelta(minutes=predicted_delay_min)
+
+    for train in live_trains:
+        if len(merged) >= 3:
+            break
+        service_id = str(train.get("train_no") or "").strip()
+        if not service_id or service_id == missed_train or service_id in seen_ids:
+            continue
+
+        dep_dt = _parse_live_backup_dt(str(train.get("departure_time") or ""), est_arr)
+        if dep_dt is None:
+            continue
+        wait_min = int((dep_dt - est_arr).total_seconds() // 60)
+        margin_min = wait_min - buffer_min
+        if margin_min < 0 or wait_min > 12 * 60:
+            continue
+
+        arr_dt = _parse_live_backup_dt(str(train.get("arrival_time") or ""), dep_dt)
+        if arr_dt is None or arr_dt <= dep_dt:
+            dur = train.get("duration_min")
+            if isinstance(dur, int) and dur > 0:
+                arr_dt = dep_dt + timedelta(minutes=dur)
+            else:
+                continue
+
+        train_name = str(train.get("train_name") or "").strip()
+        name_part = f" {train_name}" if train_name else ""
+        merged.append(
+            {
+                "rank": len(merged) + 1,
+                "mode": "TRAIN",
+                "service_id": service_id,
+                "departure_ist": dep_dt.isoformat(timespec="seconds"),
+                "arrival_ist": arr_dt.isoformat(timespec="seconds"),
+                "verified_margin_min": margin_min,
+                "recovery_note": (
+                    f"Live rail option{name_part} (via irctc.dev) with "
+                    f"{margin_min}-min margin under {predicted_delay_min}-min Leg 1 delay."
+                ),
+            }
+        )
+        seen_ids.add(service_id)
+
+    for idx, route in enumerate(merged, start=1):
+        route["rank"] = idx
+    return merged
+
+
 def _handle_create_trip(
     *,
     event: dict[str, Any],
@@ -134,6 +235,8 @@ def _handle_create_trip(
     logger: StructuredLogger,
     engine_fn: EngineCallable | None,
     sns_client: Any | None = None,
+    irctc_fetcher: Callable[..., dict[str, Any]] | None = None,
+    irctc_search_fn: Callable[..., list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     payload = _parse_json_body(event, config.max_body_bytes)
     trip_config = validate_trip_request(payload)
@@ -141,7 +244,7 @@ def _handle_create_trip(
     trip_id = f"trip_{uuid4().hex[:8]}"
     evaluated_at_ist = now_ist_iso()
 
-    baseline_detail = {
+    baseline_detail: dict[str, Any] = {
         "trip_id": trip_id,
         "trace_id": trace_id,
         "fog_visibility_m": 900,
@@ -150,10 +253,67 @@ def _handle_create_trip(
         "upstream_status": "HEALTHY",
         "replay_duplicate": False,
     }
+
+    live_status = "disabled"
+    live_note = ""
+    leg1 = trip_config["leg1"]
+    leg2 = trip_config["leg2"]
+    journey_date_ist = leg1["scheduled_arrival_ist"][:10]
+    transfer_station = leg1["destination"]
+
+    if config.enable_live_irctc or irctc_fetcher is not None:
+        fetcher = irctc_fetcher or fetch_live_train_status
+        live_res = fetcher(
+            leg1["train_no"],
+            journey_date_ist,
+            config=config,
+            transfer_station=transfer_station,
+        )
+        live_status = str(live_res.get("status") or "unavailable")
+        if live_status == "ok" and live_res.get("delay_min") is not None:
+            delay_val = max(0, min(720, int(live_res["delay_min"])))
+            baseline_detail["leg1_delay_min"] = delay_val
+            baseline_detail["train_ping_age_sec"] = 30
+            baseline_detail["upstream_status"] = "HEALTHY"
+            parts = [f"Live train delay via irctc.dev ({delay_val}m)"]
+            if live_res.get("current_station"):
+                parts.append(f"at {live_res['current_station']}")
+            if live_res.get("platform"):
+                parts.append(f"PF {live_res['platform']}")
+            live_note = " ".join(parts) + "."
+        elif live_status == "unavailable":
+            # Non-negotiable invariant: never fabricate 0 delay when live API is unavailable.
+            baseline_detail["upstream_status"] = "UPSTREAM_UNAVAILABLE"
+            baseline_detail["train_ping_age_sec"] = None
+            baseline_detail["leg1_delay_min"] = None
+            live_note = "irctc.dev unavailable; fallback telemetry used."
+
     eval_result = evaluate_trip(
         trip_config, baseline_detail, evaluated_at_ist, engine_fn=engine_fn
     )
     risk = eval_result["risk"]
+    backup_routes = list(eval_result["backup_routes"])
+
+    if (
+        live_status == "ok"
+        and risk["band"] != "GREEN"
+        and len(backup_routes) < 3
+        and (config.enable_live_irctc or irctc_search_fn is not None)
+    ):
+        search_fn = irctc_search_fn or search_live_trains
+        live_candidates = search_fn(
+            transfer_station,
+            leg2["destination"],
+            journey_date_ist,
+            config=config,
+        )
+        backup_routes = _merge_live_backups(
+            existing_routes=backup_routes,
+            live_trains=live_candidates,
+            trip_config=trip_config,
+            predicted_delay_min=risk["predicted_leg1_delay_min"],
+            buffer_min=risk["estimated_transfer_buffer_min"],
+        )
 
     channel = trip_config["alert_channel"]
     sub_status = ensure_trip_subscription(
@@ -166,6 +326,11 @@ def _handle_create_trip(
         trip_id=trip_id,
     )
     sns_note = _sns_status_detail(channel["type"], sub_status)
+
+    detail_parts = ["Trip registered; initial baseline evaluation completed."]
+    if live_note:
+        detail_parts.append(live_note)
+    detail_parts.append(sns_note)
 
     initial_response = {
         "trip_id": trip_id,
@@ -182,14 +347,14 @@ def _handle_create_trip(
             "sns_message_id": None,
             "duplicate_suppressed_count": 0,
         },
-        "backup_routes": eval_result["backup_routes"],
+        "backup_routes": backup_routes,
         "audit_timeline": [
             {
                 "timestamp_ist": evaluated_at_ist,
                 "event": "EVALUATED",
                 "band": risk["band"],
                 "prob": risk["survival_probability"],
-                "detail": f"Trip registered; initial baseline evaluation completed. {sns_note}",
+                "detail": " ".join(detail_parts),
             }
         ],
     }
@@ -202,7 +367,6 @@ def _handle_create_trip(
         trace_id=trace_id,
     )
 
-    channel = trip_config["alert_channel"]
     logger.info(
         "TRIP_CREATED",
         trace_id=trace_id,
@@ -214,9 +378,87 @@ def _handle_create_trip(
             "channel_type": channel["type"],
             "destination": redact_destination(channel["type"], channel["destination"]),
             "band": risk["band"],
+            "irctc_status": live_status,
         },
     )
     return _json_response(201, validated_response, config)
+
+
+def _handle_live_station_board(
+    *,
+    code_raw: str,
+    event: dict[str, Any],
+    trace_id: str,
+    config: IntegrationConfig,
+    logger: StructuredLogger,
+    irctc_station_fn: Callable[..., dict[str, Any]] | None,
+) -> dict[str, Any]:
+    raw_code = str(code_raw or "").strip()
+    if not _STATION_CODE_RE.match(raw_code):
+        raise ValidationError("station code must be 2-5 alphabetic characters.")
+    code = raw_code.upper()
+
+    query_params = (event or {}).get("queryStringParameters") or {}
+    hours_raw = query_params.get("hours") if isinstance(query_params, dict) else None
+    hours = 2
+    if hours_raw is not None and str(hours_raw).strip():
+        try:
+            hours = max(1, min(12, int(hours_raw)))
+        except ValueError as exc:
+            raise ValidationError("hours query parameter must be an integer.") from exc
+
+    fn = irctc_station_fn or fetch_live_station_board
+    board = fn(code, config=config, hours=hours)
+    logger.info(
+        "LIVE_STATION_BOARD_FETCHED",
+        trace_id=trace_id,
+        details={"station_code": code, "status": board.get("status")},
+    )
+    return _json_response(200, board, config)
+
+
+def _handle_live_train_status(
+    *,
+    train_no_raw: str,
+    event: dict[str, Any],
+    trace_id: str,
+    config: IntegrationConfig,
+    logger: StructuredLogger,
+    irctc_fetcher: Callable[..., dict[str, Any]] | None,
+) -> dict[str, Any]:
+    train_no = str(train_no_raw or "").strip()
+    if not _TRAIN_NO_RE.match(train_no):
+        raise ValidationError("train_no must be exactly 5 digits.")
+
+    query_params = (event or {}).get("queryStringParameters") or {}
+    date_iso = (
+        str(query_params.get("date")).strip()
+        if isinstance(query_params, dict) and query_params.get("date")
+        else now_ist_iso()[:10]
+    )
+    if not _DATE_ISO_RE.match(date_iso):
+        raise ValidationError("date query parameter must use YYYY-MM-DD format.")
+
+    transfer_station: str | None = None
+    if isinstance(query_params, dict) and query_params.get("transfer_station"):
+        raw_st = str(query_params["transfer_station"]).strip()
+        if not _STATION_CODE_RE.match(raw_st):
+            raise ValidationError("transfer_station must be 2-5 alphabetic characters.")
+        transfer_station = raw_st.upper()
+
+    fn = irctc_fetcher or fetch_live_train_status
+    status = fn(
+        train_no,
+        date_iso,
+        config=config,
+        transfer_station=transfer_station,
+    )
+    logger.info(
+        "LIVE_TRAIN_STATUS_FETCHED",
+        trace_id=trace_id,
+        details={"train_no": train_no, "status": status.get("status")},
+    )
+    return _json_response(200, status, config)
 
 
 def _handle_get_trip(
@@ -363,6 +605,9 @@ def lambda_handler(
     sns_client: Any | None = None,
     engine_fn: EngineCallable | None = None,
     weather_fetcher: Callable[..., WeatherReading] | None = None,
+    irctc_fetcher: Callable[..., dict[str, Any]] | None = None,
+    irctc_search_fn: Callable[..., list[dict[str, Any]]] | None = None,
+    irctc_station_fn: Callable[..., dict[str, Any]] | None = None,
     logger: StructuredLogger | None = None,
 ) -> dict[str, Any]:
     """AWS Lambda entrypoint for API Gateway HTTP/REST requests."""
@@ -385,10 +630,36 @@ def lambda_handler(
                 logger=log,
                 engine_fn=engine_fn,
                 sns_client=sns_client,
+                irctc_fetcher=irctc_fetcher,
+                irctc_search_fn=irctc_search_fn,
             )
 
         path_params = (event or {}).get("pathParameters") or {}
         if method == "GET":
+            st_match = _LIVE_STATION_PATH_RE.match(path)
+            if st_match:
+                code_raw = path_params.get("code") or st_match.group(1)
+                return _handle_live_station_board(
+                    code_raw=code_raw,
+                    event=event,
+                    trace_id=trace_id,
+                    config=cfg,
+                    logger=log,
+                    irctc_station_fn=irctc_station_fn,
+                )
+
+            tr_match = _LIVE_TRAIN_PATH_RE.match(path)
+            if tr_match:
+                train_no_raw = path_params.get("train_no") or tr_match.group(1)
+                return _handle_live_train_status(
+                    train_no_raw=train_no_raw,
+                    event=event,
+                    trace_id=trace_id,
+                    config=cfg,
+                    logger=log,
+                    irctc_fetcher=irctc_fetcher,
+                )
+
             match = _TRIP_PATH_RE.match(path)
             if match:
                 trip_id_raw = path_params.get("trip_id") or match.group(1)

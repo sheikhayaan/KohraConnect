@@ -17,6 +17,9 @@ class IntegrationConfig:
     sns_topic_arn: str
     allowed_cors_origin: str
     max_body_bytes: int = 65536
+    irctc_api_key: str | None = None
+    irctc_api_base_url: str = "https://api.irctc.dev"
+    enable_live_irctc: bool = False
 
 
 def load_config(environ: Mapping[str, str] | None = None) -> IntegrationConfig:
@@ -30,6 +33,12 @@ def load_config(environ: Mapping[str, str] | None = None) -> IntegrationConfig:
     allowed_cors_origin = (
         (env.get("ALLOWED_CORS_ORIGIN") or "http://localhost:5173").strip().rstrip("/")
     )
+    irctc_api_key = (env.get("IRCTC_API_KEY") or "").strip() or None
+    irctc_api_base_url = (
+        (env.get("IRCTC_API_BASE_URL") or "https://api.irctc.dev").strip().rstrip("/")
+        or "https://api.irctc.dev"
+    )
+    enable_live_irctc = bool(irctc_api_key)
 
     return IntegrationConfig(
         aws_region=aws_region,
@@ -37,4 +46,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> IntegrationConfig:
         event_bus_name=event_bus_name,
         sns_topic_arn=sns_topic_arn,
         allowed_cors_origin=allowed_cors_origin,
+        irctc_api_key=irctc_api_key,
+        irctc_api_base_url=irctc_api_base_url,
+        enable_live_irctc=enable_live_irctc,
     )

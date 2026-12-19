@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from integration.config import IntegrationConfig, load_config
 from integration.engine_adapter import EngineCallable, evaluate_trip
@@ -59,6 +59,8 @@ def lambda_handler(
     sns_client: Any | None = None,
     notifier: AlertNotifier | None = None,
     engine_fn: EngineCallable | None = None,
+    irctc_fetcher: Callable[..., dict[str, Any]] | None = None,  # noqa: ARG001
+    irctc_search_fn: Callable[..., list[dict[str, Any]]] | None = None,  # noqa: ARG001
     logger: StructuredLogger | None = None,
 ) -> dict[str, Any]:
     """Evaluate TelemetryUpdated events, enforce DynamoDB alert lock, and notify SNS.

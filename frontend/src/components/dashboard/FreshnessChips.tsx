@@ -10,7 +10,13 @@ function formatReadingAge(ageSec: number | null, status: TelemetryHealth['status
   return ageSec >= 60 ? `${primary} (${ageSec}s)` : primary;
 }
 
-export function FreshnessChips({ telemetryHealth }: { telemetryHealth: TelemetryHealth }) {
+export function FreshnessChips({
+  telemetryHealth,
+  hasLiveIrctc = false,
+}: {
+  telemetryHealth: TelemetryHealth;
+  hasLiveIrctc?: boolean;
+}) {
   const fogLevel = deriveFreshnessLevel(
     telemetryHealth.fog_reading_age_sec,
     telemetryHealth.status,
@@ -45,7 +51,9 @@ export function FreshnessChips({ telemetryHealth }: { telemetryHealth: Telemetry
 
         <div className="flex items-center justify-between gap-2 pt-2.5">
           <div className="min-w-0">
-            <span className="font-medium text-[var(--ink-primary)]">Leg 1 GPS ping</span>
+            <span className="font-medium text-[var(--ink-primary)]">
+              {hasLiveIrctc ? 'Live irctc.dev' : 'Leg 1 GPS ping'}
+            </span>
             <span className="ml-2 font-mono text-[var(--ink-secondary)] tabular-nums">
               {formatReadingAge(telemetryHealth.train_ping_age_sec, telemetryHealth.status)}
             </span>

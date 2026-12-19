@@ -18,6 +18,7 @@ import { ConnectionTimeline } from './components/dashboard/ConnectionTimeline';
 import { TelemetryMetrics } from './components/dashboard/TelemetryMetrics';
 import { FreshnessChips } from './components/dashboard/FreshnessChips';
 import { EvidenceList } from './components/dashboard/EvidenceList';
+import { LiveStationBoard } from './components/dashboard/LiveStationBoard';
 import { BackupRoutesPanel } from './components/recovery/BackupRoutesPanel';
 import { AlertStatePanel } from './components/alerts/AlertStatePanel';
 import { AuditTimeline, buildAuditRowKey } from './components/alerts/AuditTimeline';
@@ -174,6 +175,9 @@ function KohraConnectWorkspace() {
   };
 
   const latestAuditEvent = trip?.audit_timeline[trip.audit_timeline.length - 1]?.event ?? null;
+  const hasLiveIrctc = Boolean(
+    trip?.audit_timeline.some((row) => row.detail.includes('Live train delay via irctc.dev')),
+  );
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
@@ -295,8 +299,12 @@ function KohraConnectWorkspace() {
 
                     <div className="space-y-5 md:col-span-5">
                       <div className={mobileTab === 'intelligence' ? 'space-y-5' : 'hidden md:block md:space-y-5'}>
-                        <FreshnessChips telemetryHealth={trip.telemetry_health} />
+                        <FreshnessChips
+                          telemetryHealth={trip.telemetry_health}
+                          hasLiveIrctc={hasLiveIrctc}
+                        />
                         <EvidenceList evidence={trip.evidence} />
+                        <LiveStationBoard stationCode={tripContext?.leg1.destination ?? 'CNB'} />
                       </div>
 
                       <div className={mobileTab === 'alerts' ? 'space-y-5' : 'hidden md:block md:space-y-5'}>

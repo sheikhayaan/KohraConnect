@@ -1,5 +1,6 @@
 import {
   TripResponseSchema,
+  type LiveStationBoardResponse,
   type SimulateResponse,
   type SimulatorScenario,
   type TripRequest,
@@ -86,5 +87,18 @@ export const tripService = {
       },
     );
     return { accepted };
+  },
+
+  async getLiveStationBoard(stationCode: string): Promise<LiveStationBoardResponse> {
+    const cleanCode = stationCode.trim().toUpperCase();
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      return { status: 'disabled', station_code: cleanCode, trains: [] };
+    }
+    return requestJson<LiveStationBoardResponse>(
+      baseUrl,
+      `/live/station/${encodeURIComponent(cleanCode)}`,
+      { method: 'GET', timeoutMs: 8000 },
+    );
   },
 };

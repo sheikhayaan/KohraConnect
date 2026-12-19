@@ -16,6 +16,12 @@ import pytest
 from integration import api_handler, evaluator_handler
 from integration.config import IntegrationConfig, load_config
 from integration.engine_adapter import evaluate_trip
+from integration.irctc_client import (
+    check_gateway_health,
+    fetch_live_station_board,
+    fetch_live_train_status,
+    search_live_trains,
+)
 from integration.logging_utils import StructuredLogger, redact_destination, sanitize_for_log
 from integration.notifier import (
     AlertNotifier,
@@ -821,3 +827,263 @@ def test_sam_template_least_privilege_sns_subscribe_wiring() -> None:
     assert "sns:ListSubscriptionsByTopic" in text
     assert "Resource: !Ref KohraConnectSnsTopic" in text
     assert "AWS_REGION:" not in text
+    assert "IrctcApiKey:" in text
+    assert "NoEcho: true" in text
+    assert "IRCTC_API_KEY: !Ref IrctcApiKey" in text
+    outputs_section = text.split("Outputs:", 1)[1]
+    assert "IrctcApiKey" not in outputs_section
+    assert "IRCTC_API_KEY" not in outputs_section
+    assert "Path: /live/station/{code}" in text
+    assert "Path: /live/train/{train_no}" in text
+
+
+# ---------------------------------------------------------------------------
+# 8. Live irctc.dev Client, Proxy Endpoints & Baseline Integration
+# ---------------------------------------------------------------------------
+
+
+def _irctc_test_config(api_key: str | None = "test-irctc-secret-key-999") -> IntegrationConfig:
+    return IntegrationConfig(
+        aws_region="ap-south-1",
+        dynamodb_table_name="KohraConnectTableTest",
+        event_bus_name="KohraConnectBusTest",
+        sns_topic_arn="test-sns-topic-placeholder",
+        allowed_cors_origin="https://dashboard.kohraconnect.example",
+        irctc_api_key=api_key,
+        irctc_api_base_url="https://api.irctc.dev",
+        enable_live_irctc=bool(api_key),
+    )
+
+
+class _FakeJsonHttpResp:
+    def __init__(self, body: Any, status: int = 200) -> None:
+        self._body = json.dumps(body).encode("utf-8")
+        self.status = status
+
+    def __enter__(self) -> "_FakeJsonHttpResp":
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def test_irctc_client_parsing_errors_and_no_zero_delay_fabrication() -> None:
+    cfg = _irctc_test_config()
+    seen_headers: list[dict[str, str]] = []
+
+    def ok_live_opener(req: Any, timeout: float = 4.5) -> _FakeJsonHttpResp:
+        seen_headers.append({k.lower(): v for k, v in req.header_items()})
+        if "/api/v1/live/12302" in req.full_url:
+            return _FakeJsonHttpResp(
+                {
+                    "data": {
+                        "currentStation": "CNB",
+                        "updatedAt": "2026-12-18T19:30:00Z",
+                        "route": [
+                            {"stationCode": "NDLS", "delay": 5, "platform": "16"},
+                            {"stationCode": "CNB", "delayInMinutes": 42, "platform": "4"},
+                        ],
+                    }
+                }
+            )
+        if "/api/v1/live/station/CNB" in req.full_url:
+            trains = [
+                {
+                    "trainNo": str(14000 + i),
+                    "trainName": f"Express {i}",
+                    "scheduledTime": "23:10",
+                    "delayMin": 12,
+                    "platform": "3",
+                }
+                for i in range(14)
+            ]
+            return _FakeJsonHttpResp({"data": {"trains": trains}})
+        if "/api/v1/trains/search" in req.full_url:
+            return _FakeJsonHttpResp(
+                {
+                    "data": [
+                        {
+                            "trainNo": "19999",
+                            "trainName": "Live Night Exp",
+                            "departureTime": "23:50",
+                            "arrivalTime": "05:30",
+                            "durationMin": 340,
+                        }
+                    ]
+                }
+            )
+        return _FakeJsonHttpResp({"ok": True})
+
+    live = fetch_live_train_status(
+        "12302", "2026-12-18", config=cfg, transfer_station="CNB", opener=ok_live_opener
+    )
+    assert live["status"] == "ok"
+    assert live["delay_min"] == 42
+    assert live["current_station"] == "CNB"
+    assert live["platform"] == "4"
+    assert live["source"] == "irctc.dev"
+    assert seen_headers[0]["x-api-key"] == "test-irctc-secret-key-999"
+
+    board = fetch_live_station_board("CNB", config=cfg, opener=ok_live_opener)
+    assert board["status"] == "ok"
+    assert len(board["trains"]) == 10  # capped at 10
+
+    found = search_live_trains("CNB", "BSB", "2026-12-18", config=cfg, opener=ok_live_opener)
+    assert len(found) == 1
+    assert found[0]["train_no"] == "19999"
+    assert found[0]["source"] == "irctc.dev"
+
+    health = check_gateway_health(cfg, opener=ok_live_opener)
+    assert health["status"] == "ok"
+    assert "x-api-key" not in seen_headers[-1]
+
+    # Missing delay MUST return unavailable (never fabricate 0)
+    missing = fetch_live_train_status(
+        "12302",
+        "2026-12-18",
+        config=cfg,
+        opener=lambda req, timeout=4.5: _FakeJsonHttpResp({"data": {"currentStation": "CNB"}}),
+    )
+    assert missing["status"] == "unavailable"
+    assert "delay_min" not in missing
+
+    # HTTP 500 & timeout MUST return unavailable
+    err_500 = fetch_live_train_status(
+        "12302",
+        "2026-12-18",
+        config=cfg,
+        opener=lambda req, timeout=4.5: _FakeJsonHttpResp({}, status=500),
+    )
+    assert err_500["status"] == "unavailable"
+
+    def timeout_opener(req: Any, timeout: float = 4.5) -> Any:
+        raise TimeoutError("timed out")
+
+    err_to = fetch_live_train_status("12302", "2026-12-18", config=cfg, opener=timeout_opener)
+    assert err_to["status"] == "unavailable"
+
+    # Disabled when key unset
+    disabled_cfg = _irctc_test_config(api_key=None)
+    assert fetch_live_train_status("12302", "2026-12-18", config=disabled_cfg)["status"] == "disabled"
+    assert search_live_trains("CNB", "BSB", "2026-12-18", config=disabled_cfg) == []
+
+
+def test_post_trips_uses_live_irctc_delay_and_handles_unavailable() -> None:
+    secret_key = "test-irctc-secret-key-999"
+    cfg = _irctc_test_config(api_key=secret_key)
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    sns = _FakeSubscribingSNSClient()
+    logger, stream = _capture_logger()
+
+    def live_ok_fetcher(train_no: str, date_iso: str, *, config: Any, transfer_station: str | None = None) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "train_no": train_no,
+            "delay_min": 50,
+            "observed_at": "2026-12-18T19:40:00Z",
+            "current_station": "CNB",
+            "platform": "4",
+            "source": "irctc.dev",
+        }
+
+    def live_search_fn(from_code: str, to_code: str, date_iso: str, *, config: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "train_no": "19999",
+                "train_name": "Live Backup Exp",
+                "departure_time": "23:55",
+                "arrival_time": "05:30",
+                "duration_min": 335,
+                "source": "irctc.dev",
+            }
+        ]
+
+    resp_ok = api_handler.lambda_handler(
+        {"httpMethod": "POST", "path": "/trips", "body": json.dumps(_sample_trip_payload())},
+        config=cfg,
+        repository=repo,
+        sns_client=sns,
+        irctc_fetcher=live_ok_fetcher,
+        irctc_search_fn=live_search_fn,
+        logger=logger,
+    )
+    assert resp_ok["statusCode"] == 201
+    body_ok = json.loads(resp_ok["body"])
+    validate_trip_response(body_ok)
+    assert body_ok["risk"]["predicted_leg1_delay_min"] >= 30
+    assert "Live train delay via irctc.dev" in body_ok["audit_timeline"][0]["detail"]
+    assert "PF 4" in body_ok["audit_timeline"][0]["detail"]
+    assert secret_key not in resp_ok["body"]
+    assert secret_key not in stream.getvalue()
+
+    # Unavailable live API must degrade and NEVER fabricate 0 delay
+    def live_down_fetcher(train_no: str, date_iso: str, *, config: Any, transfer_station: str | None = None) -> dict[str, Any]:
+        return {"status": "unavailable", "reason": "http_500"}
+
+    resp_down = api_handler.lambda_handler(
+        {"httpMethod": "POST", "path": "/trips", "body": json.dumps(_sample_trip_payload())},
+        config=cfg,
+        repository=repo,
+        sns_client=sns,
+        irctc_fetcher=live_down_fetcher,
+        logger=logger,
+    )
+    assert resp_down["statusCode"] == 201
+    body_down = json.loads(resp_down["body"])
+    validate_trip_response(body_down)
+    assert body_down["telemetry_health"]["status"] == "UPSTREAM_UNAVAILABLE"
+    assert body_down["risk"]["predicted_leg1_delay_min"] > 0
+    assert "irctc.dev unavailable; fallback telemetry used" in body_down["audit_timeline"][0]["detail"]
+    assert secret_key not in resp_down["body"]
+
+
+def test_live_proxy_endpoints_validate_inputs_cors_and_redact_key() -> None:
+    secret_key = "test-irctc-secret-key-999"
+    cfg = _irctc_test_config(api_key=secret_key)
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    logger, _ = _capture_logger()
+
+    # Valid GET /live/train/12302
+    r_train = api_handler.lambda_handler(
+        {"httpMethod": "GET", "path": "/live/train/12302"},
+        config=cfg,
+        repository=repo,
+        irctc_fetcher=lambda t, d, **kw: {"status": "ok", "train_no": t, "delay_min": 18, "source": "irctc.dev"},
+        logger=logger,
+    )
+    assert r_train["statusCode"] == 200
+    assert r_train["headers"]["Access-Control-Allow-Origin"] == cfg.allowed_cors_origin
+    assert secret_key not in r_train["body"]
+
+    # Path injection / invalid train_no rejected with 400
+    r_bad_train = api_handler.lambda_handler(
+        {"httpMethod": "GET", "path": "/live/train/../../etc", "pathParameters": {"train_no": "../../etc"}},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert r_bad_train["statusCode"] == 400
+
+    # Valid GET /live/station/CNB
+    r_station = api_handler.lambda_handler(
+        {"httpMethod": "GET", "path": "/live/station/CNB"},
+        config=cfg,
+        repository=repo,
+        irctc_station_fn=lambda code, **kw: {"status": "ok", "station_code": code, "trains": [], "source": "irctc.dev"},
+        logger=logger,
+    )
+    assert r_station["statusCode"] == 200
+    assert r_station["headers"]["Access-Control-Allow-Origin"] == cfg.allowed_cors_origin
+    assert secret_key not in r_station["body"]
+
+    # Invalid station code rejected with 400
+    r_bad_station = api_handler.lambda_handler(
+        {"httpMethod": "GET", "path": "/live/station/../../etc", "pathParameters": {"code": "../../etc"}},
+        config=cfg,
+        repository=repo,
+        logger=logger,
+    )
+    assert r_bad_station["statusCode"] == 400

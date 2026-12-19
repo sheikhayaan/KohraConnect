@@ -7,6 +7,11 @@ Parameters:
     Type: String
     Default: http://localhost:5173
     Description: Frontend origin allowed to call the KohraConnect HTTP API
+  IrctcApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional third-party irctc.dev API key for live rail tracking
 
 Globals:
   Function:
@@ -225,6 +230,7 @@ Resources:
           EVENT_BUS_NAME: !Ref KohraConnectBus
           SNS_TOPIC_ARN: !Ref KohraConnectSnsTopic
           ALLOWED_CORS_ORIGIN: !Ref AllowedCorsOrigin
+          IRCTC_API_KEY: !Ref IrctcApiKey
       Tags:
         Project: KohraConnect
         Event: WinterHacks2026
@@ -253,6 +259,18 @@ Resources:
             ApiId: !Ref KohraConnectHttpApi
             Path: /trips/{trip_id}/simulate
             Method: POST
+        LiveStationBoard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /live/station/{code}
+            Method: GET
+        LiveTrainStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /live/train/{train_no}
+            Method: GET
 
   EvaluatorFunction:
     Type: AWS::Serverless::Function
@@ -267,6 +285,7 @@ Resources:
           EVENT_BUS_NAME: !Ref KohraConnectBus
           SNS_TOPIC_ARN: !Ref KohraConnectSnsTopic
           ALLOWED_CORS_ORIGIN: !Ref AllowedCorsOrigin
+          IRCTC_API_KEY: !Ref IrctcApiKey
 
       DeadLetterQueue:
         Type: SQS

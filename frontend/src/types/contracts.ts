@@ -208,6 +208,24 @@ export interface ApiErrorBody {
   trip_id?: string;
 }
 
+export interface LiveStationTrain {
+  train_no: string;
+  train_name: string;
+  scheduled_time: string | null;
+  expected_time: string | null;
+  delay_min: number | null;
+  platform: string | null;
+  status_text: string | null;
+}
+
+export interface LiveStationBoardResponse {
+  status: 'ok' | 'disabled' | 'unavailable';
+  station_code: string;
+  trains: LiveStationTrain[];
+  source?: string;
+  reason?: string;
+}
+
 export interface StationMeta {
   code: string;
   name: string;

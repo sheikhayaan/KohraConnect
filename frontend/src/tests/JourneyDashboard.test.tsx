@@ -5,6 +5,7 @@ import App from '../App';
 import { AlertStatePanel } from '../components/alerts/AlertStatePanel';
 import { EvidenceList } from '../components/dashboard/EvidenceList';
 import { FreshnessChips } from '../components/dashboard/FreshnessChips';
+import { LiveStationBoard } from '../components/dashboard/LiveStationBoard';
 import { BackupRoutesPanel } from '../components/recovery/BackupRoutesPanel';
 import { MOCK_AMBER_STALE, MOCK_GREEN, MOCK_RED_ALERT } from '../mocks/mockResponses';
 import { resetMockStore } from '../mocks/mockService';
@@ -186,5 +187,58 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
 
     render(<EvidenceList evidence={['luggage_elderly profile requires 18 min buffer.']} />);
     expect(screen.getByText(/Luggage \/ Elderly profile requires 18 min buffer/i)).toBeInTheDocument();
+  });
+
+  it('renders LiveStationBoard live trains on ok and honest disabled state with zero fake trains', () => {
+    const { rerender } = render(
+      <LiveStationBoard
+        stationCode="CNB"
+        initialData={{
+          status: 'ok',
+          station_code: 'CNB',
+          source: 'irctc.dev',
+          trains: [
+            {
+              train_no: '12302',
+              train_name: 'Howrah Rajdhani',
+              scheduled_time: '21:30',
+              expected_time: '21:55',
+              delay_min: 25,
+              platform: '4',
+              status_text: 'Delayed',
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('Live irctc.dev')).toBeInTheDocument();
+    expect(screen.getByText('12302')).toBeInTheDocument();
+    expect(screen.getByText('+25m')).toBeInTheDocument();
+
+    rerender(
+      <LiveStationBoard
+        stationCode="CNB"
+        initialData={{ status: 'disabled', station_code: 'CNB', trains: [] }}
+      />,
+    );
+    expect(screen.getByText('Key not set / Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('12302')).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/no API key configured on backend/i),
+    ).toBeInTheDocument();
+
+    render(
+      <FreshnessChips
+        hasLiveIrctc
+        telemetryHealth={{
+          status: 'HEALTHY',
+          fog_visibility_m: 900,
+          fog_reading_age_sec: null,
+          train_ping_age_sec: 30,
+          warnings: [],
+        }}
+      />,
+    );
+    expect(screen.getByText('Live irctc.dev')).toBeInTheDocument();
   });
 });

@@ -14,7 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from integration import api_handler, evaluator_handler
-from integration.config import IntegrationConfig
+from integration.config import IntegrationConfig, load_config
 from integration.logging_utils import StructuredLogger, now_ist_iso
 from integration.repository import InMemoryDynamoDBClient, TripRepository
 from integration.telemetry import WeatherReading
@@ -132,12 +132,16 @@ class LocalE2ERuntime:
         allowed_cors_origin: str = "http://localhost:5173",
         weather_fetcher: Callable[..., WeatherReading] | None = None,
     ) -> None:
+        env_cfg = load_config()
         self.config = IntegrationConfig(
             aws_region="ap-south-1",
             dynamodb_table_name="KohraConnectLocalTable",
             event_bus_name="KohraConnectLocalBus",
             sns_topic_arn="local-sns-topic",
             allowed_cors_origin=allowed_cors_origin.rstrip("/"),
+            irctc_api_key=env_cfg.irctc_api_key,
+            irctc_api_base_url=env_cfg.irctc_api_base_url,
+            enable_live_irctc=env_cfg.enable_live_irctc,
         )
         self.ddb_client = InMemoryDynamoDBClient()
         self.repository = TripRepository(config=self.config, client=self.ddb_client)
@@ -163,16 +167,29 @@ class LocalE2ERuntime:
         path_params: dict[str, str] | None = None
         sim_match = re.match(r"^/trips/([^/]+)/simulate$", raw_path)
         trip_match = re.match(r"^/trips/([^/]+)$", raw_path)
+        st_match = re.match(r"^/live/station/([^/]+)$", raw_path)
+        tr_match = re.match(r"^/live/train/([^/]+)$", raw_path)
         if sim_match:
             path_params = {"trip_id": sim_match.group(1)}
         elif trip_match:
             path_params = {"trip_id": trip_match.group(1)}
+        elif st_match:
+            path_params = {"code": st_match.group(1)}
+        elif tr_match:
+            path_params = {"train_no": tr_match.group(1)}
+
+        query_params = (
+            {k: v[0] for k, v in parse_qs(raw_query).items() if v}
+            if raw_query
+            else None
+        )
 
         http_api_v2_event: dict[str, Any] = {
             "version": "2.0",
             "routeKey": f"{method.upper()} {raw_path}",
             "rawPath": raw_path,
             "rawQueryString": raw_query,
+            "queryStringParameters": query_params,
             "headers": {k.lower(): v for k, v in (headers or {}).items()},
             "requestContext": {
                 "http": {
