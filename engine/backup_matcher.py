@@ -55,6 +55,11 @@ def match_backup_routes(
                 continue
 
             arr_dt = dep_dt + timedelta(minutes=entry.duration_min)
+            prefix = (
+                entry.note_prefix
+                if entry.mode == "TRAIN" and "rail" in entry.note_prefix.lower()
+                else f"{entry.note_prefix} ({entry.mode})"
+            )
             route_payload = {
                 "rank": 1,  # Assigned contiguously after deterministic sort.
                 "mode": entry.mode,
@@ -63,7 +68,7 @@ def match_backup_routes(
                 "arrival_ist": arr_dt.isoformat(timespec="seconds"),
                 "verified_margin_min": verified_margin_min,
                 "recovery_note": (
-                    f"{entry.note_prefix} ({entry.mode}) with "
+                    f"{prefix} with "
                     f"{verified_margin_min}-min verified transfer buffer under "
                     f"{predicted_leg1_delay_min}-min Leg 1 delay."
                 ),

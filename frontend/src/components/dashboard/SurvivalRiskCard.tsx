@@ -82,6 +82,8 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
   const resetPct = Math.round(risk.hysteresis_reset_threshold * 100);
 
   const isWidened = telemetry_health.status !== 'HEALTHY' || marginPct >= 10;
+  const isTailBounded =
+    risk.survival_probability <= 0.1 || risk.survival_probability >= 0.9;
   const strokeColor = BAND_STROKE[risk.band];
   const arcPath = 'M 25.86 105.89 A 64 64 0 1 1 146.14 105.89';
   const probDot = pointOnArc(probPct);
@@ -191,7 +193,9 @@ export function SurvivalRiskCard({ trip, tripContext }: SurvivalRiskCardProps) {
               {composePlainSummary(trip, tripContext)}
             </p>
             <p className="font-mono text-xs text-[var(--ink-secondary)] tabular-nums">
-              Range {lowPct}%–{highPct}% · {telemetryQualifier(telemetry_health.status)}
+              Range {lowPct}%–{highPct}% · ±{marginPct}%
+              {isTailBounded ? ' (tail-bounded)' : ''} ·{' '}
+              {telemetryQualifier(telemetry_health.status)}
             </p>
             <p className="font-mono text-[11px] text-[var(--ink-muted)] tabular-nums">
               Updated {formatIstTimeWithSeconds(trip.evaluated_at_ist)} · {trip.mode}

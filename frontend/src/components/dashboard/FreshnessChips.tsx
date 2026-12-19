@@ -2,9 +2,14 @@ import type { TelemetryHealth } from '../../types/contracts';
 import { formatAgeSeconds } from '../../utils/formatters';
 import { FreshnessTag, deriveFreshnessLevel } from '../ui/StatusBadge';
 
-function formatReadingAge(ageSec: number | null, status: TelemetryHealth['status']): string {
+function formatReadingAge(
+  ageSec: number | null,
+  status: TelemetryHealth['status'],
+  valuePresent: boolean,
+): string {
   if (ageSec === null) {
-    return status === 'HEALTHY' ? 'Simulated baseline' : 'Unavailable';
+    if (!valuePresent) return 'Unavailable';
+    return status === 'HEALTHY' ? 'Simulated baseline' : 'Age unknown';
   }
   const primary = formatAgeSeconds(ageSec);
   return ageSec >= 60 ? `${primary} (${ageSec}s)` : primary;
@@ -43,7 +48,12 @@ export function FreshnessChips({
               {telemetryHealth.fog_visibility_m !== null
                 ? `${telemetryHealth.fog_visibility_m} m`
                 : 'N/A'}{' '}
-              · {formatReadingAge(telemetryHealth.fog_reading_age_sec, telemetryHealth.status)}
+              ·{' '}
+              {formatReadingAge(
+                telemetryHealth.fog_reading_age_sec,
+                telemetryHealth.status,
+                telemetryHealth.fog_visibility_m !== null,
+              )}
             </span>
           </div>
           <FreshnessTag level={fogLevel} />
@@ -55,7 +65,11 @@ export function FreshnessChips({
               {hasLiveIrctc ? 'Live irctc.dev' : 'Leg 1 GPS ping'}
             </span>
             <span className="ml-2 font-mono text-[var(--ink-secondary)] tabular-nums">
-              {formatReadingAge(telemetryHealth.train_ping_age_sec, telemetryHealth.status)}
+              {formatReadingAge(
+                telemetryHealth.train_ping_age_sec,
+                telemetryHealth.status,
+                telemetryHealth.train_ping_age_sec !== null,
+              )}
             </span>
           </div>
           <FreshnessTag level={trainLevel} />

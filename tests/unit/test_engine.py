@@ -349,6 +349,8 @@ def test_backup_route_margins_matching_mocks_and_midnight_rollover() -> None:
     assert routes[1]["rank"] == 2
     assert routes[1]["service_id"] == "12582"
     assert routes[1]["verified_margin_min"] == 105
+    assert "(TRAIN)" not in routes[0]["recovery_note"]
+    assert "(TRAIN)" not in routes[1]["recovery_note"]
 
     # amber_stale.json calibration: delay 24m -> 14116 (88m)
     amber_ev = build_scenario_event(

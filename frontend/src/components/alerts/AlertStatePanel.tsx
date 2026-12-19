@@ -21,11 +21,15 @@ export function AlertStatePanel({ trip, tripContext }: AlertStatePanelProps) {
   const suppressedCount = alert_state.duplicate_suppressed_count;
   const subscriptionHint = extractSubscriptionHint(audit_timeline);
 
-  const snsStatusText = alert_state.alert_sent
-    ? 'Dispatched'
-    : alert_state.last_alerted_band === 'RED'
+  const latestEvent = audit_timeline[audit_timeline.length - 1]?.event;
+  const snsStatusText =
+    latestEvent === 'DUPLICATE_SUPPRESSED'
       ? 'Locked (suppressed)'
-      : 'Armed (standby)';
+      : alert_state.alert_sent
+        ? 'Dispatched'
+        : alert_state.last_alerted_band === 'RED'
+          ? 'Locked (suppressed)'
+          : 'Armed (standby)';
 
   return (
     <section aria-labelledby="alert-state-heading" className="ruled-section space-y-2.5">
@@ -90,7 +94,9 @@ export function AlertStatePanel({ trip, tripContext }: AlertStatePanelProps) {
 
         {alert_state.sns_message_id && (
           <div className="flex items-baseline justify-between gap-2 pt-2">
-            <dt className="shrink-0 text-[var(--ink-secondary)]">Message ID</dt>
+            <dt className="shrink-0 text-[var(--ink-secondary)]">
+              Last message ID{alert_state.alert_epoch > 0 ? ` (epoch #${alert_state.alert_epoch})` : ''}
+            </dt>
             <dd className="truncate font-mono text-[11px] text-[var(--risk-green-ink)]">
               {alert_state.sns_message_id}
             </dd>

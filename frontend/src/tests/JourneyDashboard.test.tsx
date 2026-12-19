@@ -6,6 +6,7 @@ import { AlertStatePanel } from '../components/alerts/AlertStatePanel';
 import { EvidenceList } from '../components/dashboard/EvidenceList';
 import { FreshnessChips } from '../components/dashboard/FreshnessChips';
 import { LiveStationBoard } from '../components/dashboard/LiveStationBoard';
+import { SurvivalRiskCard } from '../components/dashboard/SurvivalRiskCard';
 import { BackupRoutesPanel } from '../components/recovery/BackupRoutesPanel';
 import { MOCK_AMBER_STALE, MOCK_GREEN, MOCK_RED_ALERT } from '../mocks/mockResponses';
 import { resetMockStore } from '../mocks/mockService';
@@ -185,8 +186,90 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
     rerender(<FreshnessChips telemetryHealth={MOCK_AMBER_STALE.telemetry_health} />);
     expect(screen.getByText('STALE')).toBeInTheDocument();
 
+    // When visibility reading is present (250m) but age is null under DEGRADED_STALE, show "Age unknown" (never "Unavailable")
+    rerender(
+      <FreshnessChips
+        telemetryHealth={{
+          status: 'DEGRADED_STALE',
+          fog_visibility_m: 250,
+          fog_reading_age_sec: null,
+          train_ping_age_sec: 2280,
+          warnings: ['Train ping stale'],
+        }}
+      />,
+    );
+    expect(screen.getByText(/Age unknown/i)).toBeInTheDocument();
+    expect(screen.queryByText(/250 m · Unavailable/i)).not.toBeInTheDocument();
+
     render(<EvidenceList evidence={['luggage_elderly profile requires 18 min buffer.']} />);
     expect(screen.getByText(/Luggage \/ Elderly profile requires 18 min buffer/i)).toBeInTheDocument();
+  });
+
+  it('shows Locked (suppressed) on DUPLICATE_SUPPRESSED even when alert_sent is true, labels Last message ID with epoch, and marks tail-bounded halo', () => {
+    const dupTrip = {
+      ...MOCK_RED_ALERT,
+      alert_state: {
+        alert_sent: true,
+        last_alerted_band: 'RED' as const,
+        alert_epoch: 1,
+        sns_message_id: 'local-sns-0047',
+        duplicate_suppressed_count: 1,
+      },
+      audit_timeline: [
+        ...MOCK_RED_ALERT.audit_timeline,
+        {
+          timestamp_ist: '2026-12-20T00:18:19+05:30',
+          event: 'DUPLICATE_SUPPRESSED' as const,
+          band: 'RED' as const,
+          prob: 0.03,
+          detail: 'ConditionalCheckFailedException caught; duplicate SNS alert suppressed.',
+        },
+      ],
+    };
+    const { rerender } = render(<AlertStatePanel trip={dupTrip} tripContext={null} />);
+    expect(screen.getByText('Locked (suppressed)')).toBeInTheDocument();
+    expect(screen.getByText('Last message ID (epoch #1)')).toBeInTheDocument();
+    expect(screen.getByText('local-sns-0047')).toBeInTheDocument();
+
+    // After hysteresis reset to NONE, Last message ID still clearly references epoch #1
+    rerender(
+      <AlertStatePanel
+        trip={{
+          ...MOCK_GREEN,
+          alert_state: {
+            alert_sent: false,
+            last_alerted_band: 'NONE',
+            alert_epoch: 1,
+            sns_message_id: 'local-sns-0047',
+            duplicate_suppressed_count: 1,
+          },
+        }}
+        tripContext={null}
+      />,
+    );
+    expect(screen.getByText('Armed (standby)')).toBeInTheDocument();
+    expect(screen.getByText('Last message ID (epoch #1)')).toBeInTheDocument();
+
+    // SurvivalRiskCard shows (tail-bounded) only when <= 0.10 or >= 0.90
+    const { rerender: rerenderCard } = render(
+      <SurvivalRiskCard
+        trip={{
+          ...MOCK_RED_ALERT,
+          risk: { ...MOCK_RED_ALERT.risk, survival_probability: 0.03, confidence_margin: 0.13 },
+        }}
+      />,
+    );
+    expect(screen.getByText(/\(tail-bounded\)/i)).toBeInTheDocument();
+
+    rerenderCard(
+      <SurvivalRiskCard
+        trip={{
+          ...MOCK_AMBER_STALE,
+          risk: { ...MOCK_AMBER_STALE.risk, survival_probability: 0.62, confidence_margin: 0.16 },
+        }}
+      />,
+    );
+    expect(screen.queryByText(/\(tail-bounded\)/i)).not.toBeInTheDocument();
   });
 
   it('renders LiveStationBoard live trains on ok and honest disabled state with zero fake trains', () => {
