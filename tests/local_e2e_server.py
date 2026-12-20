@@ -13,7 +13,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -129,16 +129,22 @@ class LocalE2ERuntime:
     def __init__(
         self,
         *,
-        allowed_cors_origin: str = "http://localhost:5173",
+        allowed_cors_origin: str | None = None,
         weather_fetcher: Callable[..., WeatherReading] | None = None,
     ) -> None:
         env_cfg = load_config()
+        raw_cors = (
+            allowed_cors_origin
+            if allowed_cors_origin is not None
+            else env_cfg.allowed_cors_origin
+        )
+        clean_cors = raw_cors.strip().rstrip("/") or "http://localhost:5173"
         self.config = IntegrationConfig(
             aws_region="ap-south-1",
             dynamodb_table_name="KohraConnectLocalTable",
             event_bus_name="KohraConnectLocalBus",
             sns_topic_arn="local-sns-topic",
-            allowed_cors_origin=allowed_cors_origin.rstrip("/"),
+            allowed_cors_origin=clean_cors,
             irctc_api_key=env_cfg.irctc_api_key,
             irctc_api_base_url=env_cfg.irctc_api_base_url,
             enable_live_irctc=env_cfg.enable_live_irctc,
@@ -290,27 +296,48 @@ def make_handler(runtime: LocalE2ERuntime) -> type[BaseHTTPRequestHandler]:
     return _LocalE2EHandler
 
 
+def resolve_bind_address(
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str, int]:
+    """Resolve bind host and port: 0.0.0.0 when PORT is set, else 127.0.0.1 locally."""
+    env = os.environ if environ is None else environ
+    port_set = "PORT" in env and bool(env["PORT"].strip())
+    if port_set:
+        port = int(env.get("PORT", "8787"))
+        default_host = "0.0.0.0"
+    else:
+        port = int(env.get("LOCAL_E2E_PORT") or env.get("PORT", "8787"))
+        default_host = "127.0.0.1"
+    host = (env.get("LOCAL_E2E_HOST") or default_host).strip() or default_host
+    return host, port
+
+
 def start_server(
-    host: str = "127.0.0.1",
-    port: int = 8787,
+    host: str | None = None,
+    port: int | None = None,
     allowed_cors_origin: str | None = None,
     weather_fetcher: Callable[..., WeatherReading] | None = None,
 ) -> tuple[ThreadingHTTPServer, LocalE2ERuntime]:
     """Start ThreadingHTTPServer bound to LocalE2ERuntime."""
-    cors_origin = allowed_cors_origin or os.environ.get(
-        "ALLOWED_CORS_ORIGIN", "http://localhost:5173"
+    default_host, default_port = resolve_bind_address()
+    bind_host = host if host is not None else default_host
+    bind_port = port if port is not None else default_port
+    cors_raw = (
+        allowed_cors_origin
+        if allowed_cors_origin is not None
+        else os.environ.get("ALLOWED_CORS_ORIGIN", "http://localhost:5173")
     )
+    cors_origin = cors_raw.strip().rstrip("/") or "http://localhost:5173"
     runtime = LocalE2ERuntime(
         allowed_cors_origin=cors_origin,
         weather_fetcher=weather_fetcher,
     )
-    server = ThreadingHTTPServer((host, port), make_handler(runtime))
+    server = ThreadingHTTPServer((bind_host, bind_port), make_handler(runtime))
     return server, runtime
 
 
 def main() -> int:
-    host = os.environ.get("LOCAL_E2E_HOST", "127.0.0.1")
-    port = int(os.environ.get("LOCAL_E2E_PORT", "8787"))
+    host, port = resolve_bind_address()
     server, runtime = start_server(host=host, port=port)
     print(
         f"KohraConnect local E2E server listening on http://{host}:{port} "

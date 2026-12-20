@@ -21,7 +21,7 @@ from integration.repository import (
 )
 from integration.telemetry import fetch_open_meteo_visibility
 from integration.validation import validate_trip_response
-from tests.local_e2e_server import start_server
+from tests.local_e2e_server import LocalE2ERuntime, resolve_bind_address, start_server
 
 
 def _demo_payload(destination: str = "demo@example.com") -> dict[str, Any]:
@@ -248,4 +248,20 @@ def test_full_local_e2e_lifecycle_over_http() -> None:
         assert state["risk"]["confidence_margin"] >= 0.15
     finally:
         server.shutdown()
+        server.server_close()
+
+
+def test_local_e2e_bind_address_and_cors_trimming(monkeypatch: Any) -> None:
+    assert resolve_bind_address({}) == ("127.0.0.1", 8787)
+    assert resolve_bind_address({"PORT": "10000"}) == ("0.0.0.0", 10000)
+    assert resolve_bind_address({"LOCAL_E2E_PORT": "9090"}) == ("127.0.0.1", 9090)
+
+    monkeypatch.setenv("ALLOWED_CORS_ORIGIN", "https://demo.amplifyapp.com/// ")
+    runtime = LocalE2ERuntime()
+    assert runtime.config.allowed_cors_origin == "https://demo.amplifyapp.com"
+
+    server, srv_runtime = start_server(host="127.0.0.1", port=0)
+    try:
+        assert srv_runtime.config.allowed_cors_origin == "https://demo.amplifyapp.com"
+    finally:
         server.server_close()
