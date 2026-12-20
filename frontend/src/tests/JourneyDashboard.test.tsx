@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AlertStatePanel } from '../components/alerts/AlertStatePanel';
 import { EvidenceList } from '../components/dashboard/EvidenceList';
@@ -15,7 +15,26 @@ import { formatPercent } from '../utils/formatters';
 describe('KohraConnect Single-Screen Dashboard Flow', () => {
   beforeEach(() => {
     resetMockStore();
+    window.history.replaceState({}, '', '/?app=1');
+  });
+
+  it('shows FogFlythroughHero at root, opens monitor on CTA click, and allows returning via 3D Intro', async () => {
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const user = userEvent.setup();
     window.history.replaceState({}, '', '/');
+    render(<App />);
+
+    expect(screen.getByTestId('fog-flythrough-hero')).toBeInTheDocument();
+    const ctaButtons = screen.getAllByRole('button', { name: /Open Live Monitor/i });
+    const firstCta = ctaButtons[0];
+    expect(firstCta).toBeDefined();
+    if (!firstCta) throw new Error('Open Live Monitor button missing');
+    await user.click(firstCta);
+
+    expect(screen.getByRole('button', { name: /1-Click Demo: NDLS → CNB → BSB/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /3D Intro/i }));
+    expect(screen.getByTestId('fog-flythrough-hero')).toBeInTheDocument();
+    scrollSpy.mockRestore();
   });
 
   it('runs the 1-click NDLS -> CNB -> BSB demo and transitions across all 4 scenarios', async () => {
