@@ -8,8 +8,7 @@
 /.gitignore      @sheikhayaan
 /.github/        @sheikhayaan
 /infra/          @suhaib-ilahi
-# Co-owned by @sheikhayaan until Zunaid's GitHub handle is added below:
-/engine/         @sheikhayaan
+/engine/         @mohd-Zunaid @sheikhayaan
 /frontend/       @KavyanshKadyan
 /integration/    @sheikhayaan
 /tests/          @sheikhayaan

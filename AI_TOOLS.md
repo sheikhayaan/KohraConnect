@@ -2,7 +2,8 @@
 
 Per WeMakeDevs x AWS Winter Hacks 2026 submission rules, all AI coding tools used by our team during the December 17–20, 2026 build are disclosed below:
 
-- **Google Antigravity** — coding assistance across monorepo scaffolding, `integration/` Lambda handlers and DynamoDB/SNS/EventBridge/`irctc.dev` wiring, `engine/` Bayesian model and 11-corridor backup matcher refinement, `frontend/` reactive Fog-Mode UI polish, unit/E2E/adversarial testing (`pytest`, `vitest`, `smoke_test.py`, 50-case matrix), and documentation review.
+- **Google Antigravity** — development and debugging assistance across monorepo scaffolding, `integration/` Lambda handlers and AWS wiring, `engine/` Bayesian model and deterministic backup matcher tests, `frontend/` dashboard and Three.js hero polish, unit/integration testing (`pytest`, `vitest`), and documentation.
+- **Google Gemini** — reasoning, architecture review, mathematical verification, and technical documentation assistance during development.
 
 ## Human Review & Runtime Guarantee
 
