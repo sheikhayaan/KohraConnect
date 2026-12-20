@@ -26,6 +26,11 @@ def normal_cdf(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
+def predictive_survival_cdf(z: float) -> float:
+    """2-component Normal scale mixture accounting for heavy-tailed Indian Railways shocks."""
+    return 0.84 * normal_cdf(z) + 0.16 * normal_cdf(z / 6.0)
+
+
 def _safe_nonneg_int(value: Any) -> int | None:
     """Coerce a finite numeric value to a non-negative int; return None for bool/NaN/Inf/negative."""
     if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -122,13 +127,13 @@ def observation_sigma(train_ping_age_sec: int | None, health_status: str) -> flo
 
     age = max(0, int(train_ping_age_sec))
     if age <= FRESH_MAX_AGE_SEC:
-        return 4.5
+        return 7.5
     if age <= STALE_PING_THRESHOLD_SEC:
-        return 4.5 + 3.5 * (age - FRESH_MAX_AGE_SEC) / float(
+        return 7.5 + 2.0 * (age - FRESH_MAX_AGE_SEC) / float(
             STALE_PING_THRESHOLD_SEC - FRESH_MAX_AGE_SEC
         )
     if age <= SEVERELY_STALE_THRESHOLD_SEC:
-        return 8.0 + 3.5 * (age - STALE_PING_THRESHOLD_SEC) / float(
+        return 9.5 + 2.0 * (age - STALE_PING_THRESHOLD_SEC) / float(
             SEVERELY_STALE_THRESHOLD_SEC - STALE_PING_THRESHOLD_SEC
         )
     return min(22.0, 11.5 + 1.5 * (age - SEVERELY_STALE_THRESHOLD_SEC) / 480.0)
@@ -179,11 +184,11 @@ def compute_risk_and_evidence(
     )
 
     z = (slack_min - mu_post) / sigma_total
-    raw_prob = normal_cdf(z)
+    raw_prob = predictive_survival_cdf(z)
     survival_probability = round(min(0.99, max(0.01, raw_prob)), 2)
 
-    p_hi = normal_cdf((slack_min - mu_post + 0.5 * sigma_post) / sigma_total)
-    p_lo = normal_cdf((slack_min - mu_post - 0.5 * sigma_post) / sigma_total)
+    p_hi = predictive_survival_cdf((slack_min - mu_post + 0.5 * sigma_post) / sigma_total)
+    p_lo = predictive_survival_cdf((slack_min - mu_post - 0.5 * sigma_post) / sigma_total)
     local_unc = 0.12 * max(0.0, p_hi - p_lo) + 0.0012 * sigma_post
 
     if status == "UPSTREAM_UNAVAILABLE":

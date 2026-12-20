@@ -29,9 +29,9 @@ class TransferProfileSpec:
 
 PROFILE_SPECS: Mapping[str, TransferProfileSpec] = MappingProxyType(
     {
-        "solo_light": TransferProfileSpec(buffer_min=10, sigma_transfer_min=3.0),
-        "luggage_elderly": TransferProfileSpec(buffer_min=18, sigma_transfer_min=5.0),
-        "terminal_change": TransferProfileSpec(buffer_min=32, sigma_transfer_min=8.0),
+        "solo_light": TransferProfileSpec(buffer_min=10, sigma_transfer_min=3.5),
+        "luggage_elderly": TransferProfileSpec(buffer_min=18, sigma_transfer_min=5.5),
+        "terminal_change": TransferProfileSpec(buffer_min=32, sigma_transfer_min=8.5),
     }
 )
 
@@ -47,9 +47,9 @@ class FogPriorRegime:
 
 FOG_PRIORS: Mapping[str, FogPriorRegime] = MappingProxyType(
     {
-        "clear": FogPriorRegime(label="Clear corridor", mu_prior_min=4.0, sigma_prior_min=8.0),
-        "light_mist": FogPriorRegime(label="Light mist", mu_prior_min=12.0, sigma_prior_min=9.5),
-        "moderate_fog": FogPriorRegime(label="Moderate fog", mu_prior_min=24.0, sigma_prior_min=11.0),
+        "clear": FogPriorRegime(label="Clear corridor", mu_prior_min=6.0, sigma_prior_min=9.5),
+        "light_mist": FogPriorRegime(label="Light mist", mu_prior_min=12.0, sigma_prior_min=10.5),
+        "moderate_fog": FogPriorRegime(label="Moderate fog", mu_prior_min=24.0, sigma_prior_min=11.5),
         "dense_fog": FogPriorRegime(label="Dense fog", mu_prior_min=52.0, sigma_prior_min=32.0),
         "unknown": FogPriorRegime(label="Unknown visibility", mu_prior_min=32.0, sigma_prior_min=24.0),
     }

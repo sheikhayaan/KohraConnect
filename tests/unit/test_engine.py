@@ -509,9 +509,9 @@ def test_probability_non_saturation_and_tight_layover_sensitivity() -> None:
         "upstream_status": "HEALTHY",
         "replay_duplicate": False,
     }
-    # Standard 45m layover never returns literal 1.0
+    # Standard 45m layover sits realistically around 93–96%, never slamming into 99% ceiling
     base_out = evaluate_trip(_demo_trip_config(), baseline_detail, "2026-12-18T19:45:00+05:30")
-    assert 0.01 <= base_out["risk"]["survival_probability"] <= 0.99
+    assert 0.85 <= base_out["risk"]["survival_probability"] <= 0.96
     assert base_out["risk"]["band"] == "GREEN"
 
     # Tight 15m layover drops sharply into RED
