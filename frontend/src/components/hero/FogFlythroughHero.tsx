@@ -593,6 +593,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
     axleGeo.rotateZ(Math.PI / 2);
     const bogieFrameGeo = trackGeo(new THREE.BoxGeometry(2.3, 0.36, 3.1));
 
+    const wheelMeshes: THREE.Mesh[] = [];
     const buildBogie = (zPos: number, axles: number[]): THREE.Group => {
       const b = new THREE.Group();
       const frame = new THREE.Mesh(bogieFrameGeo, darkMetalMat);
@@ -605,6 +606,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         wR.position.set(RAIL_GAUGE_HALF, WHEEL_CENTER_Y, az);
         const axle = new THREE.Mesh(axleGeo, darkMetalMat);
         axle.position.set(0, WHEEL_CENTER_Y, az);
+        wheelMeshes.push(wL, wR);
         b.add(wL, wR, axle);
       });
       b.position.z = zPos;
@@ -718,10 +720,25 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
       uBack.rotation.x = -0.78;
       locoGroup.add(lFront, lBack, uFront, uBack);
     }
-    // Carbon collector pan touching y = CONTACT_WIRE_Y
+    // Carbon collector pan touching y = CONTACT_WIRE_Y + subtle 25 kV contact glint
     const panHead = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.75, 0.06, 0.24)), wheelSteelMat);
     panHead.position.set(0, CONTACT_WIRE_Y - 0.03, panZ);
-    locoGroup.add(panHead);
+    const sparkTex = trackTex(
+      createGlowSpriteTexture('rgba(224,248,255,0.98)', 'rgba(56,189,248,0.5)'),
+    );
+    const panSparkMat = trackMat(
+      new THREE.SpriteMaterial({
+        map: sparkTex,
+        transparent: true,
+        opacity: 0.4,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const panSpark = new THREE.Sprite(panSparkMat);
+    panSpark.position.set(0, CONTACT_WIRE_Y + 0.02, panZ);
+    panSpark.scale.set(1.5, 1.5, 1);
+    locoGroup.add(panHead, panSpark);
 
     // Dual halogen headlight housings + volumetric additive cones + bright roof marker
     const hlTex = trackTex(createHeadlightTexture());
@@ -748,6 +765,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         depthWrite: false,
       }),
     );
+    const hlCones: THREE.Mesh[] = [];
     for (const hx of [-0.62, 0.62]) {
       const housing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.32, 0.2)), darkMetalMat);
       housing.position.set(hx, 1.82, 7.22);
@@ -757,6 +775,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
       const halo = new THREE.Sprite(hlSpriteMat);
       halo.position.set(hx, 1.82, 7.42);
       halo.scale.set(2.3, 2.3, 1);
+      hlCones.push(cone);
       locoGroup.add(housing, cone, halo);
     }
     // Top twin-beam marker light
@@ -843,17 +862,19 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
     trainGroup.position.set(0, 0, -28);
     corridorGroup.add(trainGroup);
 
-    // 30 layered drifting volumetric fog sprites along the corridor
+    // 32 layered drifting volumetric fog sprites advancing & sweeping across tracks
     const fogTex = trackTex(createFogTexture());
     const fogSprites: Array<{
       sprite: THREE.Sprite;
       baseX: number;
-      speed: number;
+      z: number;
+      xSpeed: number;
+      zSpeed: number;
       phase: number;
       baseOpacity: number;
     }> = [];
-    for (let i = 0; i < 30; i += 1) {
-      const baseOpacity = 0.22 + (i % 5) * 0.055;
+    for (let i = 0; i < 32; i += 1) {
+      const baseOpacity = 0.25 + (i % 5) * 0.06;
       const mat = trackMat(
         new THREE.SpriteMaterial({
           map: fogTex,
@@ -864,23 +885,25 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
       );
       const sprite = new THREE.Sprite(mat);
       const baseX = ((i * 7) % 30) - 15;
-      const y = 1.5 + (i % 4) * 1.7;
-      const z = 14 - i * 2.9;
+      const y = 1.5 + (i % 4) * 1.65;
+      const z = 18 - i * 2.7;
       const scale = 12 + (i % 5) * 3.6;
       sprite.position.set(baseX, y, z);
-      sprite.scale.set(scale * 1.6, scale * 0.7, 1);
+      sprite.scale.set(scale * 1.65, scale * 0.72, 1);
       corridorGroup.add(sprite);
       fogSprites.push({
         sprite,
         baseX,
-        speed: 0.26 + (i % 4) * 0.09,
+        z,
+        xSpeed: 0.45 + (i % 4) * 0.14,
+        zSpeed: 2.2 + (i % 5) * 0.9,
         phase: i * 0.85,
         baseOpacity,
       });
     }
 
-    // Volumetric mist-mote particle field drifting through headlights (GPU-light THREE.Points)
-    const moteCount = 180;
+    // Volumetric snow/mist-mote particle field drifting through headlights (GPU-light THREE.Points)
+    const moteCount = 240;
     const motePositions = new Float32Array(moteCount * 3);
     const moteSpeeds = new Float32Array(moteCount);
     let mSeed = 4242;
@@ -890,21 +913,21 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
     };
     for (let i = 0; i < moteCount; i += 1) {
       motePositions[i * 3] = (mRand() - 0.5) * 18;
-      motePositions[i * 3 + 1] = 0.6 + mRand() * 6.2;
-      motePositions[i * 3 + 2] = 18 - mRand() * 76;
-      moteSpeeds[i] = 0.4 + mRand() * 0.9;
+      motePositions[i * 3 + 1] = 0.5 + mRand() * 6.5;
+      motePositions[i * 3 + 2] = 20 - mRand() * 78;
+      moteSpeeds[i] = 0.55 + mRand() * 1.05;
     }
     const moteGeo = trackGeo(new THREE.BufferGeometry());
     moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
     const moteTex = trackTex(
-      createGlowSpriteTexture('rgba(218, 240, 255, 0.95)', 'rgba(125, 211, 252, 0.35)'),
+      createGlowSpriteTexture('rgba(235, 248, 255, 0.98)', 'rgba(125, 211, 252, 0.45)'),
     );
     const moteMat = trackMat(
       new THREE.PointsMaterial({
         map: moteTex,
-        size: 0.34,
+        size: 0.42,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.78,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -1169,7 +1192,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
 
     const renderFrame = (dt: number) => {
       const isReduced = reducedMotionRef.current;
-      elapsed += dt * (isReduced ? 0.28 : 1.0);
+      elapsed += dt * (isReduced ? 0.55 : 1.0);
 
       if (isReduced) {
         smoothP = targetP;
@@ -1195,13 +1218,11 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         camera.updateProjectionMatrix();
       }
 
-      // Breathing ambient camera drift + subtle mouse parallax (±0.4 units max)
-      const swayX = Math.sin(elapsed * 0.6) * (isReduced ? 0.08 : 0.34) + mouseX * 0.4;
-      const swayY = Math.sin(elapsed * 0.45 + 1.2) * (isReduced ? 0.05 : 0.16) - mouseY * 0.28;
+      // Cinematic orbit/breathing sway so parallax against catenary poles is unmistakable at scroll=0
+      const swayX = Math.sin(elapsed * 0.58) * (isReduced ? 0.55 : 1.25) + mouseX * 0.45;
+      const swayY = Math.sin(elapsed * 0.44 + 1.0) * (isReduced ? 0.22 : 0.48) - mouseY * 0.3;
 
-      // Choreographed 4-act camera flight:
-      // T=0-2.8: fast low rush toward headlights -> T=2.8-4.8: lateral sweep + banking roll
-      // T=4.8-7.2: tight tracking shot past loco + red signal -> T=7.2-9.8: vertical crane pull-back over India
+      // Choreographed 4-act camera flight blended cleanly on top of live ambient sway:
       const rushK = ramp(T, 0, 2.8);
       const sweepK = ramp(T, 2.8, 4.8);
       const trackK = ramp(T, 4.8, 7.2);
@@ -1211,7 +1232,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         (lerp(1.4, -0.8, rushK) + lerp(0, 5.2, sweepK) - lerp(0, 1.4, trackK)) * (1 - craneK) +
         swayX * (1 - craneK * 0.5);
       const camY =
-        lerp(2.5, 1.9, rushK) +
+        lerp(2.6, 1.9, rushK) +
         lerp(0, 1.1, sweepK) +
         lerp(0, 0.4, trackK) +
         lerp(0, 52, craneK) +
@@ -1223,7 +1244,7 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         lerp(0, 38, craneK);
       camera.position.set(camX, camY, camZ);
 
-      const lookX = lerp(0, 0.6, sweepK) * (1 - craneK);
+      const lookX = lerp(0, 0.6, sweepK) * (1 - craneK) + Math.sin(elapsed * 0.35) * 0.35 * (1 - craneK);
       const lookY = lerp(2.2, 2.5, sweepK) + lerp(0, 9.8, craneK) + swayY * 0.25;
       const lookZ = lerp(-26, -16, sweepK) + lerp(0, 16, craneK);
       camera.lookAt(lookX, lookY, lookZ);
@@ -1241,9 +1262,10 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         fog.density = lerp(0.048, 0.004, ramp(T, 5.6, 8.2));
       }
 
-      // Infinite wrap-around track scroll (ambient gentle roll + strong scroll rush)
-      const trackOffset = (elapsed * (isReduced ? 0.5 : 3.2) + T * 18) % 16;
-      ballastTex.offset.y = -((elapsed * (isReduced ? 0.08 : 0.45) + T * 2.8) % 1);
+      // Express-speed infinite wrap-around track scroll even at scroll=0
+      const ambientRoll = elapsed * (isReduced ? 5.5 : 11.5);
+      const trackOffset = (ambientRoll + T * 20) % 16;
+      ballastTex.offset.y = -((elapsed * (isReduced ? 0.75 : 1.65) + T * 2.8) % 1);
 
       for (let i = 0; i < sleeperCount; i += 1) {
         const baseZ = 38 - i * 1.24;
@@ -1261,10 +1283,16 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
         let pz = p.baseZ + trackOffset;
         if (pz > 22) pz -= portalItems.length * 16;
         p.group.position.z = pz;
-        p.beaconMat.opacity = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(elapsed * 3.8 + p.phase));
+        p.beaconMat.opacity = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(elapsed * 4.5 + p.phase));
       }
 
-      // Signal light shifts emerald -> amber -> crimson + gently pulses
+      // Spin all locomotive & coach wheelsets continuously on the rails
+      const wheelSpin = dt * (isReduced ? 4.5 : 9.5);
+      for (let i = 0; i < wheelMeshes.length; i += 1) {
+        wheelMeshes[i]!.rotation.x += wheelSpin;
+      }
+
+      // Signal light shifts emerald -> amber -> crimson + blinks clearly
       if (T < 2.5) {
         tmpColor.copy(cGreen);
       } else if (T < 4.5) {
@@ -1272,19 +1300,26 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
       } else {
         tmpColor.copy(cAmber).lerp(cRed, ramp(T, 4.5, 5.6));
       }
-      const sigPulse = 0.78 + 0.28 * Math.sin(elapsed * 4.2);
+      const sigPulse = 0.65 + 0.4 * Math.sin(elapsed * 4.5);
       signalBulbMat.color.copy(tmpColor);
       signalHaloMat.color.copy(tmpColor);
-      signalHaloMat.opacity = 0.72 * sigPulse;
+      signalHaloMat.opacity = 0.8 * sigPulse;
       signalGlow.color.copy(tmpColor);
-      signalGlow.intensity = 12 * sigPulse;
+      signalGlow.intensity = 14 * sigPulse;
 
-      // Headlight volumetric cones shimmer subtly through drifting mist
-      coneMat.opacity = 0.44 + 0.12 * Math.sin(elapsed * 3.1) + 0.05 * Math.sin(elapsed * 7.3);
+      // Headlight volumetric cones breathe & shimmer + 25 kV pantograph contact glint
+      coneMat.opacity = 0.44 + 0.14 * Math.sin(elapsed * 3.1) + 0.06 * Math.sin(elapsed * 7.3);
+      const coneScale = 1 + 0.055 * Math.sin(elapsed * 2.6);
+      hlCones.forEach((c) => c.scale.set(coneScale, 1, coneScale));
+      const sparkFlicker = Math.max(0, Math.sin(elapsed * 19) * Math.sin(elapsed * 7.1));
+      panSparkMat.opacity = sparkFlicker > 0.55 ? 0.9 : 0.12;
+      const sparkSz = sparkFlicker > 0.55 ? 2.1 : 0.9;
+      panSpark.scale.set(sparkSz, sparkSz, 1);
 
-      // Train glides smoothly along electrified rails + subtle breathing micro-vibration
-      const railVibe = isReduced ? 0 : Math.sin(elapsed * 16) * 0.008;
-      trainGroup.position.set(0, railVibe, lerp(-26, 12, ramp(T, 0, 7.0)));
+      // Train breathes & surges subtly on the tracks even at scroll=0, gliding forward on scroll
+      const railVibe = isReduced ? 0 : Math.sin(elapsed * 16) * 0.012;
+      const trainSurge = Math.sin(elapsed * 0.72) * (isReduced ? 0.8 : 2.5);
+      trainGroup.position.set(0, railVibe, lerp(-24, 12, ramp(T, 0, 7.0)) + trainSurge);
 
       // Fade corridor out cleanly while revealing gently rotating full 3D India map
       const mapK = ramp(T, 6.7, 8.0);
@@ -1293,29 +1328,32 @@ export function FogFlythroughHero({ onOpenMonitor }: FogFlythroughHeroProps) {
       indiaGroup.position.y = lerp(6, 12, mapK);
       indiaGroup.rotation.y = isReduced ? 0 : Math.sin(elapsed * 0.35) * 0.08 * mapK;
 
-      // Drifting mist-mote particles flowing across headlights
+      // Rushing snow/mist-mote particles flowing across headlights
       const mPos = moteGeo.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < moteCount; i += 1) {
-        const sp = moteSpeeds[i] ?? 0.5;
-        let mz = mPos.getZ(i) + dt * (isReduced ? 0.6 : 4.2 * sp + (targetP > 0 ? 3.5 : 0));
+        const sp = moteSpeeds[i] ?? 0.6;
+        let mz = mPos.getZ(i) + dt * ((isReduced ? 3.2 : 7.5) * sp + (targetP > 0 ? 4.5 : 0));
         if (mz > 22) mz = -56;
-        const mx = mPos.getX(i) + Math.sin(elapsed * 0.8 + i) * dt * 0.3;
+        const mx = mPos.getX(i) + Math.sin(elapsed * 0.9 + i) * dt * 0.45;
         mPos.setXYZ(i, mx > 9 ? -9 : mx < -9 ? 9 : mx, mPos.getY(i), mz);
       }
       mPos.needsUpdate = true;
 
-      // Lateral drifting corridor fog patches + gentle staggered opacity pulsing
+      // Layered drifting volumetric fog sprites rushing toward +Z AND weaving laterally
       for (let i = 0; i < fogSprites.length; i += 1) {
         const fs = fogSprites[i];
         if (!fs) continue;
-        fs.sprite.position.x = fs.baseX + Math.sin(elapsed * fs.speed + fs.phase) * 4.8;
-        const pulse = 0.82 + 0.28 * Math.sin(elapsed * 1.15 + fs.phase);
+        fs.z += dt * fs.zSpeed * (isReduced ? 0.45 : 1.0);
+        if (fs.z > 22) fs.z = -66;
+        fs.sprite.position.z = fs.z;
+        fs.sprite.position.x = fs.baseX + Math.sin(elapsed * fs.xSpeed + fs.phase) * 5.6;
+        const pulse = 0.8 + 0.3 * Math.sin(elapsed * 1.25 + fs.phase);
         const boost =
           T < 5.5
-            ? lerp(0.75, 1.32, ramp(T, 0.8, 5.0))
+            ? lerp(0.78, 1.32, ramp(T, 0.8, 5.0))
             : lerp(1.32, 0.1, ramp(T, 5.8, 7.6));
         (fs.sprite.material as THREE.SpriteMaterial).opacity = Math.min(
-          0.66,
+          0.68,
           fs.baseOpacity * boost * pulse,
         );
       }
