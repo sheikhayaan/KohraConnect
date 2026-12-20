@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { AlertStatePanel } from '../components/alerts/AlertStatePanel';
 import { EvidenceList } from '../components/dashboard/EvidenceList';
@@ -10,6 +10,7 @@ import { SurvivalRiskCard } from '../components/dashboard/SurvivalRiskCard';
 import { BackupRoutesPanel } from '../components/recovery/BackupRoutesPanel';
 import { MOCK_AMBER_STALE, MOCK_GREEN, MOCK_RED_ALERT } from '../mocks/mockResponses';
 import { resetMockStore } from '../mocks/mockService';
+import { tripService } from '../services/tripService';
 import { formatPercent } from '../utils/formatters';
 
 describe('KohraConnect Single-Screen Dashboard Flow', () => {
@@ -106,10 +107,13 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    const leg1Orig = screen.getByLabelText(/^Origin$/i, {
+      selector: '#leg1_origin',
+    }) as HTMLInputElement;
     const leg1Dest = screen.getByLabelText(/Transfer station$/i, {
       selector: '#leg1_destination',
     }) as HTMLInputElement;
-    const leg2Orig = screen.getByLabelText(/Transfer station \(synced\)/i, {
+    const leg2Orig = screen.getByLabelText(/Synced from Leg 1/i, {
       selector: '#leg2_origin',
     }) as HTMLInputElement;
     const leg2Dest = screen.getByLabelText(/^Destination$/i, {
@@ -117,24 +121,108 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
     }) as HTMLInputElement;
 
     await user.click(screen.getByRole('button', { name: 'BSB' }));
+    expect(leg1Orig.value).toBe('PRYJ');
     expect(leg1Dest.value).toBe('BSB');
     expect(leg2Orig.value).toBe('BSB');
     expect(leg2Dest.value).toBe('PNBE');
 
     await user.click(screen.getByRole('button', { name: 'LKO' }));
+    expect(leg1Orig.value).toBe('CNB');
     expect(leg1Dest.value).toBe('LKO');
     expect(leg2Orig.value).toBe('LKO');
     expect(leg2Dest.value).toBe('BSB');
 
     await user.click(screen.getByRole('button', { name: 'PRYJ' }));
+    expect(leg1Orig.value).toBe('NDLS');
     expect(leg1Dest.value).toBe('PRYJ');
     expect(leg2Orig.value).toBe('PRYJ');
     expect(leg2Dest.value).toBe('BSB');
 
     await user.click(screen.getByRole('button', { name: 'CNB' }));
+    expect(leg1Orig.value).toBe('NDLS');
     expect(leg1Dest.value).toBe('CNB');
     expect(leg2Orig.value).toBe('CNB');
     expect(leg2Dest.value).toBe('BSB');
+  });
+
+  it('allows changing Origin away from NDLS and picking trains via Find trains on BOTH Leg 1 and Leg 2', async () => {
+    const searchSpy = vi.spyOn(tripService, 'searchTrains').mockImplementation(async (from, to) => {
+      if (from === 'HWH' && to === 'LKO') {
+        return {
+          status: 'ok',
+          trains: [
+            {
+              train_no: '12369',
+              train_name: 'Kumbha Express',
+              departure_time: '13:00',
+              arrival_time: '04:10',
+              duration_min: 910,
+            },
+          ],
+        };
+      }
+      if (from === 'LKO' && to === 'PNBE') {
+        return {
+          status: 'ok',
+          trains: [
+            {
+              train_no: '12356',
+              train_name: 'Archana Express',
+              departure_time: '05:25',
+              arrival_time: '14:15',
+              duration_min: 530,
+            },
+          ],
+        };
+      }
+      return { status: 'disabled', trains: [] };
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const leg1Orig = screen.getByLabelText(/^Origin$/i, { selector: '#leg1_origin' }) as HTMLInputElement;
+    const leg1Dest = screen.getByLabelText(/Transfer station$/i, {
+      selector: '#leg1_destination',
+    }) as HTMLInputElement;
+    const leg2Dest = screen.getByLabelText(/^Destination$/i, {
+      selector: '#leg2_destination',
+    }) as HTMLInputElement;
+    const leg1Train = screen.getByLabelText(/Train No\./i, { selector: '#leg1_train_no' }) as HTMLInputElement;
+    const leg2Train = screen.getByLabelText(/Train No\./i, { selector: '#leg2_train_no' }) as HTMLInputElement;
+    const leg1Arr = screen.getByLabelText(/Scheduled arrival/i, {
+      selector: '#leg1_arrival_local',
+    }) as HTMLInputElement;
+    const leg2Dep = screen.getByLabelText(/Scheduled departure/i, {
+      selector: '#leg2_departure_local',
+    }) as HTMLInputElement;
+
+    await user.clear(leg1Orig);
+    await user.type(leg1Orig, 'HWH');
+    await user.clear(leg1Dest);
+    await user.type(leg1Dest, 'LKO');
+    await user.clear(leg2Dest);
+    await user.type(leg2Dest, 'PNBE');
+
+    expect(leg1Orig.value).toBe('HWH');
+    expect(leg1Dest.value).toBe('LKO');
+    expect(leg2Dest.value).toBe('PNBE');
+
+    // Leg 1 Find trains -> select 12369
+    await user.click(screen.getByTestId('leg1-find-trains-btn'));
+    const kumbhaBtn = await screen.findByRole('button', { name: /12369/i });
+    await user.click(kumbhaBtn);
+    expect(leg1Train.value).toBe('12369');
+    expect(leg1Arr.value).toMatch(/T04:10$/);
+
+    // Leg 2 Find trains -> select 12356
+    await user.click(screen.getByTestId('leg2-find-trains-btn'));
+    const archanaBtn = await screen.findByRole('button', { name: /12356/i });
+    await user.click(archanaBtn);
+    expect(leg2Train.value).toBe('12356');
+    expect(leg2Dep.value).toMatch(/T05:25$/);
+
+    searchSpy.mockRestore();
   });
 
   it('shows AlertStatePanel subscription status hint derived from audit_timeline', () => {

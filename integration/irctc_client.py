@@ -545,7 +545,124 @@ def fetch_live_station_board(
     }
 
 
-def search_live_trains(
+def _parse_running_days(value: Any) -> str | list[str] | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, list):
+        days = [str(d).strip() for d in value if d is not None and str(d).strip()]
+        return days or None
+    if isinstance(value, dict):
+        active = [str(k).strip() for k, v in value.items() if v is True and str(k).strip()]
+        return active or None
+    return None
+
+
+def _parse_duration_minutes(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _parse_finite_delay(value)
+    if isinstance(value, str):
+        text = value.strip()
+        hm_match = re.fullmatch(r"(\d{1,2})\s*h(?:\s*(\d{1,2})\s*m?)?", text, re.IGNORECASE)
+        if hm_match:
+            hrs = int(hm_match.group(1))
+            mins = int(hm_match.group(2) or 0)
+            return hrs * 60 + mins
+        colon_match = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+        if colon_match:
+            return int(colon_match.group(1)) * 60 + int(colon_match.group(2))
+        return _parse_delay_str_fallback(text)
+    return None
+
+
+def search_stations(
+    query: str,
+    *,
+    config: IntegrationConfig,
+    timeout_s: float = 4.0,
+    opener: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Search Indian Railways stations by code or name via irctc.dev (capped at 12)."""
+    if not config.enable_live_irctc or not config.irctc_api_key:
+        return {"status": "disabled", "stations": []}
+
+    clean_q = str(query or "").strip()
+    if len(clean_q) < 2 or len(clean_q) > 30 or ".." in clean_q:
+        return {"status": "unavailable", "reason": "invalid_query", "stations": []}
+
+    base = config.irctc_api_base_url.rstrip("/")
+    url = f"{base}/api/v1/trains/stations?q={urllib.parse.quote(clean_q, safe='')}"
+
+    payload, err = _http_get_json(
+        url,
+        headers=_headers(config.irctc_api_key),
+        timeout_s=timeout_s,
+        opener=opener,
+    )
+    if err is not None or payload is None:
+        return {"status": "unavailable", "reason": err or "empty_response", "stations": []}
+    if isinstance(payload, dict) and payload.get("success") is False:
+        return {"status": "unavailable", "reason": "upstream_unsuccessful", "stations": []}
+
+    raw_list: list[Any] | None = None
+    if isinstance(payload, list):
+        raw_list = payload
+    elif isinstance(payload, dict):
+        inner = payload.get("data")
+        if isinstance(inner, list):
+            raw_list = inner
+        elif isinstance(inner, dict):
+            for key in ("stations", "results"):
+                if isinstance(inner.get(key), list):
+                    raw_list = inner[key]
+                    break
+        if raw_list is None:
+            for key in ("stations", "results"):
+                if isinstance(payload.get(key), list):
+                    raw_list = payload[key]
+                    break
+
+    if raw_list is None:
+        return {"status": "unavailable", "reason": "missing_stations", "stations": []}
+
+    seen_codes: set[str] = set()
+    stations: list[dict[str, str]] = []
+    for item in raw_list:
+        if len(stations) >= 12:
+            break
+        if not isinstance(item, dict):
+            continue
+        code_raw = _clean_text(
+            item.get("code")
+            or item.get("stationCode")
+            or item.get("station_code")
+            or item.get("stnCode")
+        )
+        if not code_raw:
+            continue
+        code = code_raw.upper()
+        if not _STATION_CODE_RE.fullmatch(code) or code in seen_codes:
+            continue
+        name = (
+            _clean_text(
+                item.get("name")
+                or item.get("stationName")
+                or item.get("station_name")
+                or item.get("stnName")
+            )
+            or code
+        )
+        seen_codes.add(code)
+        stations.append({"code": code, "name": name})
+
+    return {"status": "ok", "stations": stations, "source": "irctc.dev"}
+
+
+def search_live_trains_status(
     from_code: str,
     to_code: str,
     journey_date_iso: str,
@@ -553,10 +670,10 @@ def search_live_trains(
     config: IntegrationConfig,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     opener: Callable[..., Any] | None = None,
-) -> list[dict[str, Any]]:
-    """Search onward connecting trains between two stations via irctc.dev."""
+) -> dict[str, Any]:
+    """Search connecting trains between two stations with explicit ok/disabled/unavailable status."""
     if not config.enable_live_irctc or not config.irctc_api_key:
-        return []
+        return {"status": "disabled", "trains": [], "source": "irctc.dev"}
 
     clean_from = str(from_code).strip().upper()
     clean_to = str(to_code).strip().upper()
@@ -566,7 +683,12 @@ def search_live_trains(
         and _STATION_CODE_RE.fullmatch(clean_to)
         and _DATE_ISO_RE.fullmatch(clean_date)
     ):
-        return []
+        return {
+            "status": "unavailable",
+            "reason": "invalid_params",
+            "trains": [],
+            "source": "irctc.dev",
+        }
 
     base = config.irctc_api_base_url.rstrip("/")
     query = urllib.parse.urlencode({"from": clean_from, "to": clean_to, "date": clean_date})
@@ -579,11 +701,21 @@ def search_live_trains(
         opener=opener,
     )
     if err is not None or payload is None:
-        return []
+        return {
+            "status": "unavailable",
+            "reason": err or "empty_response",
+            "trains": [],
+            "source": "irctc.dev",
+        }
     if isinstance(payload, dict) and payload.get("success") is False:
-        return []
+        return {
+            "status": "unavailable",
+            "reason": "upstream_unsuccessful",
+            "trains": [],
+            "source": "irctc.dev",
+        }
 
-    raw_list: list[Any] = []
+    raw_list: list[Any] | None = None
     if isinstance(payload, list):
         raw_list = payload
     elif isinstance(payload, dict):
@@ -595,6 +727,14 @@ def search_live_trains(
         elif isinstance(payload.get("trains"), list):
             raw_list = payload["trains"]
 
+    if raw_list is None:
+        return {
+            "status": "unavailable",
+            "reason": "missing_trains",
+            "trains": [],
+            "source": "irctc.dev",
+        }
+
     results: list[dict[str, Any]] = []
     for item in raw_list:
         if not isinstance(item, dict):
@@ -603,7 +743,7 @@ def search_live_trains(
         if not t_no:
             continue
         duration_raw = item.get("durationMin") or item.get("duration_min") or item.get("duration")
-        duration_min = _parse_delay_duration(duration_raw) if duration_raw is not None else None
+        duration_min = _parse_duration_minutes(duration_raw) if duration_raw is not None else None
         results.append(
             {
                 "train_no": t_no,
@@ -615,19 +755,45 @@ def search_live_trains(
                     item.get("departureTime")
                     or item.get("departure_time")
                     or item.get("departure")
+                    or item.get("fromTime")
                 )
                 or "",
                 "arrival_time": _clean_text(
                     item.get("arrivalTime")
                     or item.get("arrival_time")
                     or item.get("arrival")
+                    or item.get("toTime")
                 )
                 or "",
                 "duration_min": duration_min,
+                "running_days": _parse_running_days(
+                    item.get("runningDays") or item.get("running_days") or item.get("runDays")
+                ),
                 "source": "irctc.dev",
             }
         )
-    return results
+    return {"status": "ok", "trains": results, "source": "irctc.dev"}
+
+
+def search_live_trains(
+    from_code: str,
+    to_code: str,
+    journey_date_iso: str,
+    *,
+    config: IntegrationConfig,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    opener: Callable[..., Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Search onward connecting trains between two stations via irctc.dev."""
+    res = search_live_trains_status(
+        from_code,
+        to_code,
+        journey_date_iso,
+        config=config,
+        timeout_s=timeout_s,
+        opener=opener,
+    )
+    return res["trains"] if res["status"] == "ok" else []
 
 
 def check_gateway_health(

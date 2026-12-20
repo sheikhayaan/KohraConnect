@@ -226,6 +226,35 @@ export interface LiveStationBoardResponse {
   reason?: string;
 }
 
+export interface StationSuggestion {
+  code: string;
+  name: string;
+}
+
+export interface StationSearchResponse {
+  status: 'ok' | 'disabled' | 'unavailable';
+  stations: StationSuggestion[];
+  source?: string;
+  reason?: string;
+}
+
+export interface LiveTrainSearchItem {
+  train_no: string;
+  train_name: string;
+  departure_time: string;
+  arrival_time: string;
+  duration_min: number | null;
+  running_days?: string | string[] | null;
+  source?: string;
+}
+
+export interface LiveTrainSearchResponse {
+  status: 'ok' | 'disabled' | 'unavailable';
+  trains: LiveTrainSearchItem[];
+  source?: string;
+  reason?: string;
+}
+
 export interface StationMeta {
   code: string;
   name: string;

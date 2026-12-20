@@ -1438,3 +1438,140 @@ def test_lambda_two_positional_arg_signatures() -> None:
         None,
     )
     assert res["statusCode"] == 204
+
+
+def test_live_stations_and_train_search_proxy_endpoints() -> None:
+    from integration.irctc_client import search_live_trains_status, search_stations
+
+    secret_key = "test-irctc-secret-key-777"
+    cfg = _irctc_test_config(api_key=secret_key)
+    repo = TripRepository(config=cfg, client=InMemoryDynamoDBClient())
+    logger, _ = _capture_logger()
+
+    # Client parsing for search_stations (dedup + cap at 12)
+    raw_stations = {
+        "data": [{"code": "pnbe", "name": "PATNA JN"}]
+        + [{"code": f"ST{chr(65 + i)}", "name": f"Station {i}"} for i in range(14)]
+        + [{"code": "PNBE", "name": "DUPLICATE PATNA"}]
+    }
+    st_res = search_stations(
+        "patna",
+        config=cfg,
+        opener=lambda req, timeout=4.0: _FakeJsonHttpResp(raw_stations),
+    )
+    assert st_res["status"] == "ok"
+    assert len(st_res["stations"]) == 12
+    assert st_res["stations"][0] == {"code": "PNBE", "name": "PATNA JN"}
+    assert secret_key not in json.dumps(st_res)
+
+    # Disabled when key unset
+    disabled_cfg = _irctc_test_config(api_key=None)
+    assert search_stations("patna", config=disabled_cfg)["status"] == "disabled"
+    assert search_live_trains_status("CNB", "BSB", "2026-12-20", config=disabled_cfg)["status"] == "disabled"
+
+    # Unavailable on upstream HTTP 500
+    assert (
+        search_stations(
+            "patna",
+            config=cfg,
+            opener=lambda req, timeout=4.0: _FakeJsonHttpResp({}, status=500),
+        )["status"]
+        == "unavailable"
+    )
+    assert (
+        search_live_trains_status(
+            "CNB",
+            "BSB",
+            "2026-12-20",
+            config=cfg,
+            opener=lambda req, timeout=4.5: _FakeJsonHttpResp({}, status=500),
+        )["status"]
+        == "unavailable"
+    )
+
+    # Valid GET /live/stations?q=patna
+    r_st_ok = api_handler.lambda_handler(
+        {
+            "httpMethod": "GET",
+            "path": "/live/stations",
+            "queryStringParameters": {"q": "patna"},
+        },
+        config=cfg,
+        repository=repo,
+        irctc_stations_search_fn=lambda q, **kw: {
+            "status": "ok",
+            "stations": [{"code": "PNBE", "name": "PATNA JN"}],
+            "source": "irctc.dev",
+        },
+        logger=logger,
+    )
+    assert r_st_ok["statusCode"] == 200
+    assert r_st_ok["headers"]["Access-Control-Allow-Origin"] == cfg.allowed_cors_origin
+    assert secret_key not in r_st_ok["body"]
+
+    # Invalid /live/stations queries -> HTTP 400
+    for bad_q in ("", "a", "../etc", "cnb\n", "bad;query"):
+        r_bad = api_handler.lambda_handler(
+            {
+                "httpMethod": "GET",
+                "path": "/live/stations",
+                "queryStringParameters": {"q": bad_q},
+            },
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )
+        assert r_bad["statusCode"] == 400, f"Expected 400 for q={bad_q!r}"
+
+    # Valid GET /live/search?from=CNB&to=BSB&date=2026-12-20
+    r_srch_ok = api_handler.lambda_handler(
+        {
+            "httpMethod": "GET",
+            "path": "/live/search",
+            "queryStringParameters": {"from": "cnb", "to": "bsb", "date": "2026-12-20"},
+        },
+        config=cfg,
+        repository=repo,
+        irctc_search_fn=lambda f, t, d, **kw: [
+            {
+                "train_no": "14116",
+                "train_name": "PRYJ DLI EXP",
+                "departure_time": "23:40",
+                "arrival_time": "05:10",
+                "duration_min": 330,
+                "source": "irctc.dev",
+            }
+        ],
+        logger=logger,
+    )
+    assert r_srch_ok["statusCode"] == 200
+    assert r_srch_ok["headers"]["Access-Control-Allow-Origin"] == cfg.allowed_cors_origin
+    assert json.loads(r_srch_ok["body"])["trains"][0]["train_no"] == "14116"
+    assert secret_key not in r_srch_ok["body"]
+
+    # Invalid /live/search params -> HTTP 400
+    for bad_qs in (
+        {"from": "X", "to": "BSB", "date": "2026-12-20"},
+        {"from": "CNB", "to": "123", "date": "2026-12-20"},
+        {"from": "CNB", "to": "BSB", "date": "20-12-2026"},
+        {"from": "CNB\n", "to": "BSB", "date": "2026-12-20"},
+    ):
+        r_bad_s = api_handler.lambda_handler(
+            {
+                "httpMethod": "GET",
+                "path": "/live/search",
+                "queryStringParameters": bad_qs,
+            },
+            config=cfg,
+            repository=repo,
+            logger=logger,
+        )
+        assert r_bad_s["statusCode"] == 400, f"Expected 400 for {bad_qs!r}"
+
+    # Verify SAM template declares both new routes with zero Resource: "*"
+    tpl_text = (Path(__file__).resolve().parents[2] / "infra" / "template.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "Path: /live/stations" in tpl_text
+    assert "Path: /live/search" in tpl_text
+    assert 'Resource: "*"' not in tpl_text

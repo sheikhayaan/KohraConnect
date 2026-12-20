@@ -16,6 +16,8 @@ from integration.irctc_client import (
     fetch_live_station_board,
     fetch_live_train_status,
     search_live_trains,
+    search_live_trains_status,
+    search_stations,
 )
 from integration.logging_utils import IST, StructuredLogger, now_ist_iso, redact_destination
 from integration.notifier import ensure_trip_subscription
@@ -34,6 +36,7 @@ _SIMULATE_PATH_RE = re.compile(r"^/trips/([^/]+)/simulate\Z")
 _LIVE_STATION_PATH_RE = re.compile(r"^/live/station/(.+)\Z", re.DOTALL)
 _LIVE_TRAIN_PATH_RE = re.compile(r"^/live/train/(.+)\Z", re.DOTALL)
 _STATION_CODE_RE = re.compile(r"^[A-Za-z]{2,5}\Z")
+_STATION_QUERY_RE = re.compile(r"^[A-Za-z0-9 .-]{2,30}\Z")
 _TRAIN_NO_RE = re.compile(r"^\d{5}\Z")
 _DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})\Z")
@@ -482,6 +485,83 @@ def _handle_live_train_status(
     return _json_response(200, status, config)
 
 
+def _handle_live_stations_search(
+    *,
+    event: dict[str, Any],
+    trace_id: str,
+    config: IntegrationConfig,
+    logger: StructuredLogger,
+    irctc_stations_search_fn: Callable[..., dict[str, Any]] | None,
+) -> dict[str, Any]:
+    query_params = (event or {}).get("queryStringParameters") or {}
+    q_raw = query_params.get("q") if isinstance(query_params, dict) else None
+    q_val = str(q_raw) if q_raw is not None else ""
+    if not _STATION_QUERY_RE.fullmatch(q_val) or ".." in q_val or len(q_val.strip()) < 2:
+        raise ValidationError(
+            "q query parameter must be 2-30 safe alphanumeric characters (no '..')."
+        )
+    clean_q = q_val.strip()
+    fn = irctc_stations_search_fn or search_stations
+    res = fn(clean_q, config=config)
+    logger.info(
+        "LIVE_STATIONS_SEARCHED",
+        trace_id=trace_id,
+        details={"query_len": len(clean_q), "status": res.get("status")},
+    )
+    return _json_response(200, res, config)
+
+
+def _handle_live_train_search(
+    *,
+    event: dict[str, Any],
+    trace_id: str,
+    config: IntegrationConfig,
+    logger: StructuredLogger,
+    irctc_search_fn: Callable[..., Any] | None,
+) -> dict[str, Any]:
+    query_params = (event or {}).get("queryStringParameters") or {}
+    if not isinstance(query_params, dict):
+        raise ValidationError("from, to, and date query parameters are required.")
+
+    from_raw = str(query_params.get("from")) if query_params.get("from") is not None else ""
+    to_raw = str(query_params.get("to")) if query_params.get("to") is not None else ""
+    date_raw = str(query_params.get("date")) if query_params.get("date") is not None else ""
+
+    if not _STATION_CODE_RE.fullmatch(from_raw):
+        raise ValidationError("from query parameter must be 2-5 alphabetic characters.")
+    if not _STATION_CODE_RE.fullmatch(to_raw):
+        raise ValidationError("to query parameter must be 2-5 alphabetic characters.")
+    if not _DATE_ISO_RE.fullmatch(date_raw):
+        raise ValidationError("date query parameter must use YYYY-MM-DD format.")
+
+    from_code = from_raw.upper()
+    to_code = to_raw.upper()
+    if irctc_search_fn is not None:
+        raw = irctc_search_fn(from_code, to_code, date_raw, config=config)
+        if isinstance(raw, dict):
+            payload = {
+                "status": str(raw.get("status") or "ok"),
+                "trains": list(raw.get("trains") or []),
+                "source": "irctc.dev",
+            }
+        else:
+            payload = {"status": "ok", "trains": list(raw or []), "source": "irctc.dev"}
+    else:
+        payload = search_live_trains_status(from_code, to_code, date_raw, config=config)
+
+    logger.info(
+        "LIVE_TRAINS_SEARCHED",
+        trace_id=trace_id,
+        details={
+            "from": from_code,
+            "to": to_code,
+            "status": payload.get("status"),
+            "count": len(payload.get("trains") or []),
+        },
+    )
+    return _json_response(200, payload, config)
+
+
 def _handle_get_trip(
     *,
     trip_id_raw: str,
@@ -629,6 +709,7 @@ def lambda_handler(
     irctc_fetcher: Callable[..., dict[str, Any]] | None = None,
     irctc_search_fn: Callable[..., list[dict[str, Any]]] | None = None,
     irctc_station_fn: Callable[..., dict[str, Any]] | None = None,
+    irctc_stations_search_fn: Callable[..., dict[str, Any]] | None = None,
     logger: StructuredLogger | None = None,
 ) -> dict[str, Any]:
     """AWS Lambda entrypoint for API Gateway HTTP/REST requests."""
@@ -657,6 +738,24 @@ def lambda_handler(
 
         path_params = (event or {}).get("pathParameters") or {}
         if method == "GET":
+            if path == "/live/stations":
+                return _handle_live_stations_search(
+                    event=event,
+                    trace_id=trace_id,
+                    config=cfg,
+                    logger=log,
+                    irctc_stations_search_fn=irctc_stations_search_fn,
+                )
+
+            if path == "/live/search":
+                return _handle_live_train_search(
+                    event=event,
+                    trace_id=trace_id,
+                    config=cfg,
+                    logger=log,
+                    irctc_search_fn=irctc_search_fn,
+                )
+
             st_match = _LIVE_STATION_PATH_RE.match(path)
             if st_match:
                 code_raw = path_params.get("code") or st_match.group(1)

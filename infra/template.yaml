@@ -265,6 +265,18 @@ Resources:
             ApiId: !Ref KohraConnectHttpApi
             Path: /live/station/{code}
             Method: GET
+        LiveStationsSearch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /live/stations
+            Method: GET
+        LiveTrainSearch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KohraConnectHttpApi
+            Path: /live/search
+            Method: GET
         LiveTrainStatus:
           Type: HttpApi
           Properties:

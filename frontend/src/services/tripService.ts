@@ -1,8 +1,10 @@
 import {
   TripResponseSchema,
   type LiveStationBoardResponse,
+  type LiveTrainSearchResponse,
   type SimulateResponse,
   type SimulatorScenario,
+  type StationSearchResponse,
   type TripRequest,
   type TripResponse,
 } from '../types/contracts';
@@ -100,5 +102,38 @@ export const tripService = {
       `/live/station/${encodeURIComponent(cleanCode)}`,
       { method: 'GET', timeoutMs: 8000 },
     );
+  },
+
+  async searchStations(query: string): Promise<StationSearchResponse> {
+    const cleanQ = query.trim();
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl || cleanQ.length < 2) {
+      return { status: 'disabled', stations: [] };
+    }
+    return requestJson<StationSearchResponse>(
+      baseUrl,
+      `/live/stations?q=${encodeURIComponent(cleanQ)}`,
+      { method: 'GET', timeoutMs: 6000 },
+    );
+  },
+
+  async searchTrains(
+    fromCode: string,
+    toCode: string,
+    dateIso: string,
+  ): Promise<LiveTrainSearchResponse> {
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      return { status: 'disabled', trains: [] };
+    }
+    const qs = new URLSearchParams({
+      from: fromCode.trim().toUpperCase(),
+      to: toCode.trim().toUpperCase(),
+      date: dateIso.trim().slice(0, 10),
+    });
+    return requestJson<LiveTrainSearchResponse>(baseUrl, `/live/search?${qs.toString()}`, {
+      method: 'GET',
+      timeoutMs: 8000,
+    });
   },
 };
