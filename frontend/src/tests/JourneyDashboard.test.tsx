@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
@@ -444,5 +444,85 @@ describe('KohraConnect Single-Screen Dashboard Flow', () => {
       />,
     );
     expect(screen.getByText('Live irctc.dev')).toBeInTheDocument();
+  });
+
+  it('rolls overnight Leg 2 trains to next day, sorts shortest realistic layovers first, auto-bumps on late Leg 1 arrival, and submits cleanly', async () => {
+    const searchSpy = vi.spyOn(tripService, 'searchTrains').mockResolvedValue({
+      status: 'ok',
+      trains: [
+        {
+          train_no: '20402',
+          train_name: 'Afternoon Express',
+          departure_time: '14:00',
+          arrival_time: '19:30',
+          duration_min: 330,
+        },
+        {
+          train_no: '14006',
+          train_name: 'Overnight Express',
+          departure_time: '03:20',
+          arrival_time: '06:00',
+          duration_min: 160,
+        },
+        {
+          train_no: '12560',
+          train_name: 'Shiv Ganga Exp',
+          departure_time: '22:15',
+          arrival_time: '04:00',
+          duration_min: 345,
+        },
+      ],
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Default Leg 1 arrival is 2026-12-18T21:30
+    const leg1Arr = screen.getByLabelText(/Scheduled arrival/i, {
+      selector: '#leg1_arrival_local',
+    }) as HTMLInputElement;
+    const leg2Dep = screen.getByLabelText(/Scheduled departure/i, {
+      selector: '#leg2_departure_local',
+    }) as HTMLInputElement;
+    const leg2Train = screen.getByLabelText(/Train No\./i, {
+      selector: '#leg2_train_no',
+    }) as HTMLInputElement;
+
+    await user.click(screen.getByTestId('leg2-find-trains-btn'));
+    const picker = await screen.findByTestId('leg2-train-picker');
+    const items = Array.from(picker.querySelectorAll('li button'));
+    // Realistic 15m-12h sorted first: 12560 (+45m), 14006 (+5h 50m next day), then >12h 20402 (+16h 30m next day)
+    expect(items[0]?.textContent).toContain('12560');
+    expect(items[1]?.textContent).toContain('14006');
+    expect(items[2]?.textContent).toContain('20402');
+
+    expect(screen.getByTestId('leg2-layover-badge-12560')).toHaveTextContent('+45m layover');
+    expect(screen.getByTestId('leg2-layover-badge-14006')).toHaveTextContent(
+      '+5h 50m layover (next day)',
+    );
+
+    // Clicking earlier-clock overnight train 14006 (03:20) rolls date to 2026-12-19T03:20
+    await user.click(items[1]!);
+    expect(leg2Train.value).toBe('14006');
+    expect(leg2Dep.value).toBe('2026-12-19T03:20');
+    expect(screen.queryByText(/strictly after Leg 1 arrival/i)).not.toBeInTheDocument();
+
+    // Moving Leg 1 arrival past Leg 2 departure auto-bumps Leg 2 departure +45m cleanly
+    fireEvent.change(leg1Arr, { target: { value: '2026-12-19T04:00' } });
+    await waitFor(() => {
+      expect(leg2Dep.value).toBe('2026-12-19T04:45');
+    });
+    expect(screen.getByTestId('leg2-auto-adjusted-hint')).toBeInTheDocument();
+
+    // Submitting succeeds with zero departure-after-arrival validation errors
+    await user.click(screen.getByRole('button', { name: /Monitor Connection Risk/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(/strictly after Leg 1 arrival/i)).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/12302 \(NDLS → CNB\)/)).toBeInTheDocument();
+    });
+
+    searchSpy.mockRestore();
   });
 });

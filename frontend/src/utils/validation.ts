@@ -144,6 +144,117 @@ export function toLocalDateTimeInput(istIso: string): string {
   return istIso.slice(0, 16);
 }
 
+export interface Leg2CandidateSchedule {
+  departureLocal: string;
+  layoverMin: number;
+  nextDay: boolean;
+  badge: string;
+}
+
+function parseLocalMinutesUtc(localDateTime: string): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  epochMin: number;
+} | null {
+  const m = localDateTime.trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) {
+    return null;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    epochMin: Math.floor(dt.getTime() / 60000),
+  };
+}
+
+function formatEpochMinToLocal(epochMin: number): string {
+  const dt = new Date(epochMin * 60000);
+  const y = dt.getUTCFullYear();
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  const h = String(dt.getUTCHours()).padStart(2, '0');
+  const mi = String(dt.getUTCMinutes()).padStart(2, '0');
+  return `${y}-${mo}-${d}T${h}:${mi}`;
+}
+
+export function normalizeClockHHMM(value: string): string | null {
+  const match = value.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatLayoverBadge(layoverMin: number, nextDay: boolean): string {
+  const hours = Math.floor(layoverMin / 60);
+  const mins = layoverMin % 60;
+  const duration =
+    hours === 0 ? `${mins}m` : mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
+  return `+${duration} layover${nextDay ? ' (next day)' : ''}`;
+}
+
+export function computeLeg2CandidateSchedule(
+  leg1ArrivalLocal: string,
+  candidateDepTime: string | null | undefined,
+  minSameDayLayoverMin = 10,
+): Leg2CandidateSchedule | null {
+  const leg1 = parseLocalMinutesUtc(leg1ArrivalLocal);
+  const hhmm = candidateDepTime ? normalizeClockHHMM(candidateDepTime) : null;
+  if (!leg1 || !hhmm) return null;
+
+  const [depH, depM] = hhmm.split(':').map(Number);
+  if (depH === undefined || depM === undefined) return null;
+
+  const sameDayEpochMin = Math.floor(
+    Date.UTC(leg1.year, leg1.month - 1, leg1.day, depH, depM) / 60000,
+  );
+  const diffMin = sameDayEpochMin - leg1.epochMin;
+  const nextDay = diffMin < minSameDayLayoverMin;
+  const chosenEpochMin = nextDay ? sameDayEpochMin + 1440 : sameDayEpochMin;
+  const layoverMin = chosenEpochMin - leg1.epochMin;
+
+  return {
+    departureLocal: formatEpochMinToLocal(chosenEpochMin),
+    layoverMin,
+    nextDay,
+    badge: formatLayoverBadge(layoverMin, nextDay),
+  };
+}
+
+export function addMinutesToLocalDateTime(localDateTime: string, deltaMin: number): string | null {
+  const parsed = parseLocalMinutesUtc(localDateTime);
+  if (!parsed) return null;
+  return formatEpochMinToLocal(parsed.epochMin + deltaMin);
+}
+
+export function isLocalDateTimeAfter(laterLocal: string, earlierLocal: string): boolean {
+  const later = parseLocalMinutesUtc(laterLocal);
+  const earlier = parseLocalMinutesUtc(earlierLocal);
+  if (!later || !earlier) return true;
+  return later.epochMin > earlier.epochMin;
+}
+
 export function formValuesToTripRequest(values: JourneyFormValues): TripRequest {
   const payload: TripRequest = {
     traveler_name: values.traveler_name.trim(),

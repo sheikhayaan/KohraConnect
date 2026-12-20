@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Loader2, Play, Search, TrainFront } from 'lucide-react';
@@ -14,9 +14,14 @@ import {
 } from '../../types/contracts';
 import {
   JourneyFormSchema,
+  addMinutesToLocalDateTime,
+  computeLeg2CandidateSchedule,
   formValuesToTripRequest,
+  isLocalDateTimeAfter,
+  normalizeClockHHMM,
   toLocalDateTimeInput,
   type JourneyFormValues,
+  type Leg2CandidateSchedule,
 } from '../../utils/validation';
 import { ErrorBanner } from '../ui/ErrorBanner';
 
@@ -147,15 +152,6 @@ function mergeStationSuggestions(
     }
   }
   return out.slice(0, 12);
-}
-
-function normalizeHHMM(value: string): string | null {
-  const match = value.trim().match(/^(\d{1,2}):(\d{2})/);
-  if (!match) return null;
-  const h = Number(match[1]);
-  const m = Number(match[2]);
-  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 function buildLocalDateTime(baseLocal: string, hhmm: string): string {
@@ -338,6 +334,7 @@ export function JourneyForm({
   const transferInputRef = useRef<HTMLInputElement | null>(null);
   const [leg1Picker, setLeg1Picker] = useState<TrainPickerState>(INITIAL_PICKER_STATE);
   const [leg2Picker, setLeg2Picker] = useState<TrainPickerState>(INITIAL_PICKER_STATE);
+  const [leg2AutoAdjustedHint, setLeg2AutoAdjustedHint] = useState<string | null>(null);
 
   const leg1Origin = watch('leg1_origin');
   const transferStation = watch('leg1_destination');
@@ -347,6 +344,7 @@ export function JourneyForm({
   const channelType = watch('alert_channel_type');
   const threshold = watch('alert_threshold');
   const selectedProfile = watch('transfer_profile');
+  const prevLeg1ArrivalRef = useRef(leg1Arrival);
 
   // Keep leg2.origin synchronized with leg1.destination per transfer invariant
   useEffect(() => {
@@ -354,10 +352,50 @@ export function JourneyForm({
     setValue('leg2_origin', normalized, { shouldValidate: true });
   }, [transferStation, setValue]);
 
+  // If Leg 1 arrival moves at/past Leg 2 departure, auto-bump Leg 2 to +45m so validation stays valid
+  useEffect(() => {
+    if (prevLeg1ArrivalRef.current === leg1Arrival) return;
+    prevLeg1ArrivalRef.current = leg1Arrival;
+    if (!isLocalDateTimeAfter(leg2Departure, leg1Arrival)) {
+      const bumped = addMinutesToLocalDateTime(leg1Arrival, 45);
+      if (bumped) {
+        setValue('leg2_departure_local', bumped, { shouldValidate: true, shouldDirty: true });
+        setLeg2AutoAdjustedHint(
+          'Auto-shifted +45m after updated Leg 1 arrival — verify or pick a Leg 2 train.',
+        );
+      }
+    }
+  }, [leg1Arrival, leg2Departure, setValue]);
+
+  const leg2Rows = useMemo(() => {
+    const getTier = (layoverMin: number | null): number => {
+      if (layoverMin === null) return 2;
+      if (layoverMin >= 15 && layoverMin <= 720) return 0; // Realistic 15m-12h transfers first
+      return 1;
+    };
+    return leg2Picker.trains
+      .map((train) => ({
+        train,
+        schedule: computeLeg2CandidateSchedule(leg1Arrival, train.departure_time),
+      }))
+      .sort((a, b) => {
+        const layA = a.schedule?.layoverMin ?? null;
+        const layB = b.schedule?.layoverMin ?? null;
+        const tierDiff = getTier(layA) - getTier(layB);
+        if (tierDiff !== 0) return tierDiff;
+        return (layA ?? Number.MAX_SAFE_INTEGER) - (layB ?? Number.MAX_SAFE_INTEGER);
+      });
+  }, [leg2Picker.trains, leg1Arrival]);
+
   const handleFindTrains = async (leg: 1 | 2) => {
     const fromCode = (leg === 1 ? leg1Origin : transferStation).trim().toUpperCase();
     const toCode = (leg === 1 ? transferStation : leg2Destination).trim().toUpperCase();
-    const rawLocal = leg === 1 ? leg1Arrival : leg2Departure;
+    const rawLocal =
+      leg === 1
+        ? leg1Arrival
+        : /^\d{4}-\d{2}-\d{2}/.test(leg1Arrival)
+          ? leg1Arrival
+          : leg2Departure;
     const dateIso = /^\d{4}-\d{2}-\d{2}/.test(rawLocal) ? rawLocal.slice(0, 10) : '2026-12-18';
     const setPicker = leg === 1 ? setLeg1Picker : setLeg2Picker;
 
@@ -406,13 +444,17 @@ export function JourneyForm({
     }
   };
 
-  const handleSelectTrain = (leg: 1 | 2, tr: LiveTrainSearchItem) => {
+  const handleSelectTrain = (
+    leg: 1 | 2,
+    tr: LiveTrainSearchItem,
+    leg2Schedule: Leg2CandidateSchedule | null = null,
+  ) => {
     const cleanNo = tr.train_no.replace(/\D/g, '').slice(0, 5);
     if (leg === 1) {
       if (cleanNo.length === 5) {
         setValue('leg1_train_no', cleanNo, { shouldValidate: true, shouldDirty: true });
       }
-      const arrHHMM = normalizeHHMM(tr.arrival_time || '');
+      const arrHHMM = normalizeClockHHMM(tr.arrival_time || '');
       if (arrHHMM) {
         setValue('leg1_arrival_local', buildLocalDateTime(leg1Arrival, arrHHMM), {
           shouldValidate: true,
@@ -424,13 +466,20 @@ export function JourneyForm({
       if (cleanNo.length === 5) {
         setValue('leg2_train_no', cleanNo, { shouldValidate: true, shouldDirty: true });
       }
-      const depHHMM = normalizeHHMM(tr.departure_time || '');
-      if (depHHMM) {
-        setValue('leg2_departure_local', buildLocalDateTime(leg2Departure, depHHMM), {
+      const computedSchedule =
+        leg2Schedule ?? computeLeg2CandidateSchedule(leg1Arrival, tr.departure_time);
+      if (computedSchedule) {
+        setValue('leg2_departure_local', computedSchedule.departureLocal, {
           shouldValidate: true,
           shouldDirty: true,
         });
+      } else if (!isLocalDateTimeAfter(leg2Departure, leg1Arrival)) {
+        const bumped = addMinutesToLocalDateTime(leg1Arrival, 45);
+        if (bumped) {
+          setValue('leg2_departure_local', bumped, { shouldValidate: true, shouldDirty: true });
+        }
       }
+      setLeg2AutoAdjustedHint(null);
       setLeg2Picker((prev) => ({ ...prev, open: false }));
     }
   };
@@ -442,7 +491,11 @@ export function JourneyForm({
 
   const hysteresisReset = Math.min(100, Math.round((threshold + 0.1) * 100));
 
-  const renderPickerPanel = (leg: 1 | 2, state: TrainPickerState) => {
+  const renderPickerPanel = (
+    leg: 1 | 2,
+    state: TrainPickerState,
+    rows: Array<{ train: LiveTrainSearchItem; schedule: Leg2CandidateSchedule | null }>,
+  ) => {
     if (!state.open) return null;
     const setPicker = leg === 1 ? setLeg1Picker : setLeg2Picker;
     return (
@@ -455,7 +508,7 @@ export function JourneyForm({
             {state.loading
               ? 'Searching live trains...'
               : state.status === 'ok'
-                ? `${state.trains.length} trains via irctc.dev`
+                ? `${rows.length} trains via irctc.dev`
                 : 'Manual entry ready'}
           </span>
           <button
@@ -475,13 +528,13 @@ export function JourneyForm({
         ) : state.note ? (
           <p className="py-1 text-[11px] text-[var(--ink-secondary)]">{state.note}</p>
         ) : (
-          <ul className="max-h-44 space-y-1 overflow-y-auto pr-1">
-            {state.trains.map((tr, idx) => (
+          <ul className="max-h-48 space-y-1 overflow-y-auto pr-1">
+            {rows.map(({ train: tr, schedule }, idx) => (
               <li key={`${tr.train_no}-${idx}`}>
                 <button
                   type="button"
-                  onClick={() => handleSelectTrain(leg, tr)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--radius-control)] border border-transparent bg-white/[0.03] px-2.5 py-1.5 text-left transition-colors hover:border-sky-400/45 hover:bg-sky-500/15"
+                  onClick={() => handleSelectTrain(leg, tr, schedule)}
+                  className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-transparent bg-white/[0.03] px-2.5 py-1.5 text-left transition-colors hover:border-sky-400/45 hover:bg-sky-500/15"
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     <TrainFront className="h-3 w-3 shrink-0 text-sky-300" aria-hidden="true" />
@@ -492,8 +545,22 @@ export function JourneyForm({
                       <span className="truncate text-[var(--ink-secondary)]">{tr.train_name}</span>
                     )}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-sky-200 tabular-nums">
-                    {tr.departure_time || '—'} → {tr.arrival_time || '—'}
+                  <span className="flex shrink-0 items-center gap-2">
+                    {leg === 2 && schedule && (
+                      <span
+                        data-testid={`leg2-layover-badge-${tr.train_no}`}
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                          schedule.nextDay
+                            ? 'border border-amber-400/35 bg-amber-500/15 text-amber-200'
+                            : 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                        }`}
+                      >
+                        {schedule.badge}
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-sky-200 tabular-nums">
+                      {tr.departure_time || '—'} → {tr.arrival_time || '—'}
+                    </span>
                   </span>
                 </button>
               </li>
@@ -583,6 +650,7 @@ export function JourneyForm({
                         }
                         setLeg1Picker(INITIAL_PICKER_STATE);
                         setLeg2Picker(INITIAL_PICKER_STATE);
+                        setLeg2AutoAdjustedHint(null);
                       }}
                       className={`cursor-pointer rounded-[var(--radius-control)] border px-2 py-0.5 font-mono text-xs transition-colors tabular-nums ${
                         active
@@ -688,7 +756,11 @@ export function JourneyForm({
               </div>
             </div>
 
-            {renderPickerPanel(1, leg1Picker)}
+            {renderPickerPanel(
+              1,
+              leg1Picker,
+              leg1Picker.trains.map((train) => ({ train, schedule: null })),
+            )}
           </div>
 
           {/* Leg 2 */}
@@ -778,18 +850,29 @@ export function JourneyForm({
                 <input
                   id="leg2_departure_local"
                   type="datetime-local"
-                  {...register('leg2_departure_local')}
+                  {...register('leg2_departure_local', {
+                    onChange: () => setLeg2AutoAdjustedHint(null),
+                  })}
                   className={`${INPUT_CLASS} font-mono tabular-nums`}
                 />
-                {errors.leg2_departure_local && (
+                {errors.leg2_departure_local ? (
                   <p className="mt-1 text-xs text-[var(--risk-red-ink)]">
                     {errors.leg2_departure_local.message}
                   </p>
+                ) : (
+                  leg2AutoAdjustedHint && (
+                    <p
+                      data-testid="leg2-auto-adjusted-hint"
+                      className="mt-1 text-[11px] text-amber-300"
+                    >
+                      {leg2AutoAdjustedHint}
+                    </p>
+                  )
                 )}
               </div>
             </div>
 
-            {renderPickerPanel(2, leg2Picker)}
+            {renderPickerPanel(2, leg2Picker, leg2Rows)}
           </div>
         </div>
 
