@@ -3,9 +3,10 @@ import { isLocalApiMode, isMockMode } from '../../services/tripService';
 interface TopBarProps {
   hasActiveTrip: boolean;
   onNewJourney: () => void;
+  onShowIntro?: () => void;
 }
 
-export function TopBar({ hasActiveTrip, onNewJourney }: TopBarProps) {
+export function TopBar({ hasActiveTrip, onNewJourney, onShowIntro }: TopBarProps) {
   const mockMode = isMockMode();
   const localApiMode = isLocalApiMode();
   const envLabel = mockMode
@@ -52,15 +53,26 @@ export function TopBar({ hasActiveTrip, onNewJourney }: TopBarProps) {
           </span>
         </div>
 
-        {hasActiveTrip && (
-          <button
-            type="button"
-            onClick={onNewJourney}
-            className="rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-slate-800"
-          >
-            New trip
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {onShowIntro && (
+            <button
+              type="button"
+              onClick={onShowIntro}
+              className="cursor-pointer rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-transparent px-2.5 py-1.5 font-mono text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:border-sky-400/45 hover:text-sky-300"
+            >
+              3D Intro
+            </button>
+          )}
+          {hasActiveTrip && (
+            <button
+              type="button"
+              onClick={onNewJourney}
+              className="rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-slate-800"
+            >
+              New trip
+            </button>
+          )}
+        </div>
       </div>
     </header>
   );

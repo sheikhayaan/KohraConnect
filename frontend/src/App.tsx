@@ -27,6 +27,7 @@ import { LoadingSkeleton } from './components/ui/LoadingSkeleton';
 import { RiskBandBadge } from './components/ui/StatusBadge';
 import { AmbientBandBackdrop } from './components/ui/AmbientBandBackdrop';
 import { FogOverlay } from './components/ui/FogOverlay';
+import { FogFlythroughHero } from './components/hero/FogFlythroughHero';
 import { AlertToast, type AlertToastPayload } from './components/ui/AlertToast';
 import { formatPercent, formatSignedMinutes } from './utils/formatters';
 
@@ -80,8 +81,20 @@ function getInitialTripIdFromUrl(): string | null {
   }
 }
 
+function shouldShowHeroInitially(initialTripId: string | null): boolean {
+  if (initialTripId) return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('app') === '1') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 function KohraConnectWorkspace() {
   const initialTripId = getInitialTripIdFromUrl();
+  const [showHero, setShowHero] = useState(() => shouldShowHeroInitially(initialTripId));
   const [showSetupForm, setShowSetupForm] = useState(!initialTripId);
   const [mobileTab, setMobileTab] = useState<MobileDashboardTab>('overview');
   const [useLiveWeather, setUseLiveWeather] = useState(false);
@@ -179,6 +192,20 @@ function KohraConnectWorkspace() {
     trip?.audit_timeline.some((row) => row.detail.includes('Live train delay via irctc.dev')),
   );
 
+  const handleOpenMonitor = () => {
+    setShowHero(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleShowIntro = () => {
+    setShowHero(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  if (showHero) {
+    return <FogFlythroughHero onOpenMonitor={handleOpenMonitor} />;
+  }
+
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       <AmbientBandBackdrop band={isDashboardVisible && trip ? trip.risk.band : null} />
@@ -188,7 +215,11 @@ function KohraConnectWorkspace() {
       />
 
       <div className="relative z-10">
-        <TopBar hasActiveTrip={Boolean(workflow.tripId)} onNewJourney={handleNewJourney} />
+        <TopBar
+          hasActiveTrip={Boolean(workflow.tripId)}
+          onNewJourney={handleNewJourney}
+          onShowIntro={handleShowIntro}
+        />
 
         <main className="mx-auto max-w-[1240px] space-y-5 px-4 pt-5 pb-28 sm:px-6 sm:pt-6">
           {!isDashboardVisible ? (
