@@ -1779,10 +1779,19 @@ function HeroNav({
     <header className="fixed inset-x-0 top-0 z-40 border-b border-white/10 bg-[#050b14]/70 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
-          <span className="font-mono text-base font-black tracking-tight uppercase">
-            <span className="text-white">KOHRA</span>
-            <span className="text-sky-400">CONNECT</span>
-          </span>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/kohraconnect-logo.jpg"
+              alt="KohraConnect logo"
+              width={28}
+              height={28}
+              className="h-7 w-7 shrink-0 rounded-lg border border-amber-400/30 object-cover shadow-sm"
+            />
+            <span className="font-mono text-base font-black tracking-tight uppercase">
+              <span className="text-white">KOHRA</span>
+              <span className="text-sky-400">CONNECT</span>
+            </span>
+          </div>
           <span className="hidden rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline-flex">
             Winter Hacks 2026
           </span>
